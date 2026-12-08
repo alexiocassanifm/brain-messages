@@ -62,3 +62,7 @@ python3 scripts/test_gbrain.py
 ```
 
 The first two tests run offline. The last uses the installed gbrain CLI to create an isolated PGLite brain, installs the guide twice, checks the private settings, dispatches a project request and verifies a single reply notification across repeated cycles. Claude and Grok calls are simulated. See the [live checklist](docs/adapters.md#live-check) before enabling real traffic.
+
+## License
+
+[MIT](LICENSE) © 2026 Alexio Cassani.

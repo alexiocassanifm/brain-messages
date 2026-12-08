@@ -1,0 +1,13 @@
+.env*
+*.pem
+*.key
+credentials*.json
+mailbox/
+claude-runtime/
+*.sqlite*
+*.db*
+*.log
+*.lock
+__pycache__/
+.venv/
+.DS_Store

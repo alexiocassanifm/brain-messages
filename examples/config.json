@@ -1,0 +1,5 @@
+{
+  "oauth": {"client_id": "REPLACE_ME", "client_secret": "REPLACE_ME"},
+  "claude": {"url": "https://api.anthropic.com/REPLACE_ME", "key": "REPLACE_ME"},
+  "grok.chief-of-staff": {"url": "https://api2.cursor.sh/REPLACE_ME", "key": "REPLACE_ME"}
+}

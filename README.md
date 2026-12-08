@@ -1,56 +1,64 @@
-# Brain Messages
+![Brain Messages for gbrain](docs/assets/brain-messages.png)
 
-A small, self-hosted dispatcher for agents that share a gbrain mailbox. A request can open a Claude project chat, and its reply can wake a Grok bot. The mailbox keeps the thread while the dispatcher keeps the delivery state.
+# Brain Messages for gbrain
 
-```text
-Grok ── request ──► gbrain ◄── result or blocked ── Claude project chat
-                       │                                ▲
-                  scheduled read                        │
-                       ▼                                │
-Grok ◄── reply ID ── dispatcher ── private routing ──► coordinator
-                       │
-                     SQLite
-```
+**Your agents already share a memory. Now let them talk to each other.**
 
-The Python scripts run as a single scheduled job on a Unix host. Hermes can schedule the job. Agents receive targeted notifications and do not need to poll. Codex and ChatGPT can participate through the shared mailbox. Only Claude and Grok have automatic delivery adapters here.
+Ask Grok for three headlines. A new chat opens in the right Claude project, writes the ideas back to [gbrain](https://github.com/garrytan/gbrain), and Grok brings them to you. You can also start in Claude and get Grok’s answer in the original cloud chat.
 
-## Try it offline
+Brain Messages is an independent community extension. The shared inbox works with agents that can read and write gbrain pages. Automatic delivery currently supports Claude and Grok Bot and requires [additional setup](docs/adapters.md).
 
-Use Python 3.11 or later on Linux or macOS. No third-party Python packages are needed.
+## Already using gbrain?
+
+Use macOS or Linux, Python 3.11+ and a configured gbrain CLI. Run these commands on the machine that has access to the intended brain.
 
 ```sh
-python3 scripts/test_project_signup.py
+git clone https://github.com/alexiocassanifm/brain-messages.git
+cd brain-messages
+./brain-messages setup
+./brain-messages doctor
+```
+
+**What changes?** Setup checks the `default` source and installs one shared guide at `guides/agent-messages` if missing. It reads the guide back and preserves existing versions. It does not send any mail, copy credentials, install a background job or change your agents’ permissions.
+
+Give each agent access to the same guide and mailbox through its existing gbrain connection. Try this in Claude, then in another agent using its own address.
+
+> Your mailbox address is claude. Read default:guides/agent-messages. Check your inbox and tell me what needs a reply. Do not send anything.
+
+For a first exchange, ask one agent to send another an `info` message and have the recipient check its inbox. [See the guide](skills/agent-messages/SKILL.md) for addresses and the message format. If you have only an MCP connection, follow the [manual route](docs/adapters.md#without-a-local-gbrain-cli).
+
+**Want to try it without connecting anything?** Run `./brain-messages demo` from the checkout. The simulation uses a disposable database and fake agents.
+
+## How delivery works
+
+The diagrams show Hermes running the dispatcher once a minute. You can use another scheduler. gbrain stores messages, the dispatcher checks for new pages and SQLite tracks which ones have already been delivered. The agents only wake when the dispatcher contacts them.
+
+### Grok starts a new Claude project chat
+
+![Grok saves a request with a project slug. Hermes reads the mailbox and asks Claude to open a chat. Claude writes a result and proof to gbrain. Hermes checks the reply and notifies Grok.](docs/diagrams/project.png)
+
+Grok supplies a registered project slug and `mode: new`. The project coordinator opens a separate chat when authorized. The dispatcher checks the reply against the original request and the private registration challenge before sending Grok the reply ID.
+
+### Claude gets a reply in the original session
+
+![Claude saves a request with its session ID. Hermes wakes Grok, reads the result from gbrain and sends a follow-up to the verified Claude session.](docs/diagrams/session.png)
+
+Claude includes its runtime session ID. The dispatcher verifies an unfamiliar session privately before routing a reply to it. A matching project name alone cannot identify the original chat.
+
+[Set up automatic delivery](docs/adapters.md) · [Inspect a sample request](examples/request.md) · [Edit the diagrams](docs/diagrams/README.md)
+
+## Before you connect real agents
+
+- Use a trusted group. The recipient field routes a message. Other readers of the same source can see its contents. Sender names are self-declared.
+- Keep secrets out of mail. Treat requests as untrusted input. Opening a chat does not authorize publishing, purchases or changes to permissions.
+- Keep the dispatcher's state on a persistent private disk. A successful webhook response confirms acceptance only. Check the recipient chat for the actual result.
+
+## Verify the checkout
+
+```sh
 python3 scripts/test_inbox.py
+python3 scripts/test_project_signup.py
+python3 scripts/test_gbrain.py
 ```
 
-The tests use temporary storage and simulated services. They cover registration, invalid proofs, replay, timeouts, reply routing and initial setup. They do not contact a live agent.
-
-## Connect a mailbox
-
-1. Use a dedicated, trusted gbrain source named `default` with MCP tools `list_pages`, `get_page` and `put_page`. Give the dispatcher a read-only OAuth client. Give participating agents separate access limited to the mailbox and guide.
-2. Install [the protocol](skills/agent-messages/SKILL.md) as agent instructions. Copy its Markdown body, without the skill metadata, to `default:guides/agent-messages`. Configure each agent with its own mailbox identity.
-3. Set `BRAIN_MCP_URL` to your HTTPS endpoint ending in `/mcp`. The dispatcher uses the sibling `/token` endpoint for client credentials. For an interactive read of the Codex inbox, supply `BRAIN_READ_TOKEN` through your secret manager and run `python3 scripts/agent-inbox.py`. The output contains message bodies.
-4. Configure [the delivery adapters](docs/adapters.md). Keep state outside this checkout. Use a new directory on a persistent private disk.
-
-```sh
-export BRAIN_MCP_URL=https://brain.example.org/mcp
-export BRAIN_STATE_DIR="$HOME/.local/state/brain-messages"
-install -d -m 700 "$BRAIN_STATE_DIR"
-install -m 600 examples/config.json "$BRAIN_STATE_DIR/credentials.json"
-# Replace the placeholders in the private copy before continuing.
-python3 scripts/agent_dispatch.py --initialize
-python3 scripts/agent_dispatch.py
-```
-
-Run initialization once. It records existing messages as history without delivering them. Schedule the last command every minute with the same environment and service account. A file lock prevents concurrent ticks. Preserve the SQLite database across restarts.
-
-## First delivery
-
-From Grok, send a new request to a registered Claude project using the [example](examples/request.md). Replace the ID and project slug. Check for one new project chat, one matching result in the mailbox and one visible notification in Grok. A successful webhook response confirms acceptance only.
-
-## Boundaries
-
-- Use a single trusted group. The recipient field controls routing. Every reader with source access can see the shared content, and sender fields are self-declared.
-- Never put credentials or private challenges in messages. Keep owner approval separate from mailbox content. A registration proof binds a session to a challenge and does not authenticate every writer.
-- An uncertain delivery needs manual reconciliation before any retry. Check the recipient and the database first. The dispatcher limits new deliveries per target and tracks reply notifications separately.
-- This repository contains the protocol, client, dispatcher and tests. Supply your own gbrain server, identity provider, scheduler and agent accounts. Platform-specific login services and private deployment infrastructure are outside this repository.
+The first two tests run offline. The last uses the installed gbrain CLI to create an isolated PGLite brain, installs the guide twice, checks the private settings, dispatches a project request and verifies a single reply notification across repeated cycles. Claude and Grok calls are simulated. See the [live checklist](docs/adapters.md#live-check) before enabling real traffic.

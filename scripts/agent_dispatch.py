@@ -77,14 +77,19 @@ def send_followup(request, session, reply):
     send_cloud(session, prompt)
 
 
+def claude_path():
+    return Path(os.environ.get("BRAIN_CLAUDE_BIN", ROOT / "claude-runtime/node_modules/.bin/claude")).expanduser().resolve()
+
+
 def send_cloud(session, prompt):
     if not CLOUD_ID.fullmatch(session):
         raise ValueError("Invalid cloud session")
     runtime = ROOT / "claude-runtime"
+    runtime.mkdir(mode=0o700, exist_ok=True)
     proc = subprocess.run(
-        [runtime / "node_modules/.bin/claude", "-p", "--cloud",
+        [claude_path(), "-p", "--cloud",
          "https://claude.ai/code/" + session, prompt],
-        cwd=runtime, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(runtime),
+        cwd=runtime, env={"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME": str(runtime),
                           "CLAUDE_CONFIG_DIR": str(runtime / "config"), "DISABLE_AUTOUPDATER": "1"},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45, check=True)
     if session.split("_", 1)[1] not in proc.stdout + proc.stderr:
@@ -352,6 +357,9 @@ def deliver_returns(db, call):
 
 
 def reader(config):
+    if config.get("reader") == "cli":
+        from local_brain import call
+        return call
     params = urlencode(dict(config["oauth"], grant_type="client_credentials", scope="read"))
     endpoint = brain["endpoint"]().removesuffix("/mcp") + "/token"
     with http.open(Request(endpoint, data=params.encode()), timeout=15) as response:

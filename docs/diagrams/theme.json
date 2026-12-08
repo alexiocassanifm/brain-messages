@@ -1,0 +1,6 @@
+{
+  "theme":"base",
+  "themeVariables":{"fontFamily":"Arial, sans-serif","fontSize":"17px","primaryColor":"#191919","primaryTextColor":"#ededed","primaryBorderColor":"#383838","lineColor":"#929696","edgeLabelBackground":"#121212","background":"#181818"},
+  "flowchart":{"curve":"basis","padding":22,"nodeSpacing":55,"rankSpacing":90,"diagramPadding":22},
+  "themeCSS":".node rect {rx:18px;ry:18px;stroke-width:1.3px!important} .nodeLabel,.edgeLabel {font-weight:600!important} .edgeLabel p {border:1px solid #373737;border-radius:22px;padding:4px 12px!important;color:#ededed!important;background:#121212!important} .edgeLabel foreignObject {overflow:visible!important} .flowchart-link {stroke-width:1.3px!important}"
+}

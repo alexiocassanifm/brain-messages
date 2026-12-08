@@ -1,0 +1,6 @@
+flowchart LR
+    H(Hermes) -->|Wake| G(Grok Bot)
+    G -->|Result| B(gbrain)
+    H -->|Follow-up| C(Claude session)
+    C -->|Request + session ID| B
+    B -->|Read new messages| H

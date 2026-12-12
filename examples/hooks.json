@@ -1,0 +1,25 @@
+{
+  "reader": "cli",
+  "cloud": false,
+  "hooks": {
+    "research": {
+      "adapter": "webhook",
+      "host": "research.example.org",
+      "url": "https://research.example.org/hooks/mail",
+      "key": "REPLACE_ME_RESEARCH_KEY",
+      "returns": true
+    },
+    "hermes": {
+      "adapter": "hermes",
+      "host": "hermes.example.org",
+      "url": "https://hermes.example.org/webhooks/mail",
+      "key": "REPLACE_ME_HERMES_SIGNING_KEY"
+    },
+    "openclaw": {
+      "adapter": "openclaw",
+      "host": "assistant.example.org",
+      "url": "https://assistant.example.org/hooks/agent",
+      "key": "REPLACE_ME_OPENCLAW_KEY"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 """Read the Codex inbox through a configured gbrain MCP endpoint."""
+
 import json
 import os
 import urllib.request
@@ -8,8 +9,14 @@ from urllib.parse import urlsplit
 def endpoint(url=None):
     url = url if url is not None else os.environ.get("BRAIN_MCP_URL", "")
     parts = urlsplit(url)
-    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-            or parts.query or parts.fragment or not parts.path.endswith("/mcp")):
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.query
+        or parts.fragment
+        or not parts.path.endswith("/mcp")
+    ):
         raise ValueError("Expected an HTTPS MCP endpoint ending in /mcp")
     return url
 
@@ -54,8 +61,14 @@ def connect_mcp(authorization, url=None):
                 raise RuntimeError("Incomplete MCP response")
             return json.load(response)["result"]
 
-    init = rpc("initialize", dict(protocolVersion="2025-03-26", capabilities={},
-                                  clientInfo=dict(name="agent-inbox", version="1")))
+    init = rpc(
+        "initialize",
+        dict(
+            protocolVersion="2025-03-26",
+            capabilities={},
+            clientInfo=dict(name="agent-inbox", version="1"),
+        ),
+    )
     headers["MCP-Protocol-Version"] = init["protocolVersion"]
     rpc("notifications/initialized", {}, notify=True)
 
@@ -76,8 +89,15 @@ def message_rows(call, updated_after=None):
     offset = 0
     options = {"updated_after": updated_after} if updated_after else {}
     while True:
-        rows = call("list_pages", source_id="default", tag="agent-message",
-                    sort="updated_desc", limit=50, offset=offset, **options)
+        rows = call(
+            "list_pages",
+            source_id="default",
+            tag="agent-message",
+            sort="updated_desc",
+            limit=50,
+            offset=offset,
+            **options,
+        )
         if isinstance(rows, dict):
             rows = rows.get("pages", rows.get("items"))
         if not isinstance(rows, list):
@@ -117,8 +137,12 @@ def inbox(call):
         page = message_page(call, slug)
         meta = page["frontmatter"]
         if meta["from"] == "codex" or {"codex", "all"}.intersection(meta["to"]):
-            yield dict(received_at=page["created_at"], envelope=meta,
-                       subject=page["title"], body=page["compiled_truth"])
+            yield dict(
+                received_at=page["created_at"],
+                envelope=meta,
+                subject=page["title"],
+                body=page["compiled_truth"],
+            )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,36 @@
+name: Report an independent pilot
+description: Document time to first exchange and installation friction.
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep keys, private messages, account IDs, internal URLs and logs out of the issue. For sensitive reports use SECURITY.md.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Environment
+      description: Revision, OS, Python and GBrain versions, deployment and adapters.
+    validations:
+      required: true
+  - type: textarea
+    id: timings
+    attributes:
+      label: Time and friction
+      description: Seconds to demo, minutes to a first exchange, first unclear instruction.
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: Outcomes
+      description: Mark offline, manual, cloud return, isolation and restart as pass, fail or skipped. Include only synthetic labels.
+    validations:
+      required: true
+  - type: textarea
+    id: next
+    attributes:
+      label: One suggestion
+      description: Which change would have saved you the most time?
+    validations:
+      required: true

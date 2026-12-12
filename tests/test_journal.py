@@ -1,4 +1,3 @@
-import sqlite3
 from harness import Case, app
 
 
@@ -14,7 +13,9 @@ class JournalTest(Case):
         self.ask()
         self.tick()
         self.ask("tied")
-        self.mail.pages["agent-messages/tied"]["updated_at"] = self.mail.pages["agent-messages/req"]["updated_at"]
+        self.mail.pages["agent-messages/tied"]["updated_at"] = self.mail.pages[
+            "agent-messages/req"
+        ]["updated_at"]
         self.tick()
         self.assertEqual(self.hooks, [(app.GROK, "req"), (app.GROK, "tied")])
         self.assertEqual(self.mail.get_calls, 2)
@@ -34,10 +35,12 @@ class JournalTest(Case):
         self.initialize()
         self.ask("one")
         self.ask("two")
+
         def broken(tool, **kw):
             if kw.get("slug") == "agent-messages/two":
                 raise RuntimeError("offline")
             return self.mail(tool, **kw)
+
         with self.assertRaises(RuntimeError):
             self.tick(mailbox=broken)
         self.assertEqual(self.sql("SELECT count(*) FROM mail"), [(0,)])
@@ -77,16 +80,25 @@ class JournalTest(Case):
 
     def test_answer_before_origin_verification_cached(self):
         import hashlib
+
         sid = "session_" + "a" * 24
         self.initialize()
         self.ask(sender=app.CLAUDE, origin_session=sid)
         self.tick()
         self.reply(target=app.CLAUDE)
         self.tick()
-        challenge, = self.sql("SELECT challenge FROM enrollments")[0]
-        self.mail.add("verify", app.CLAUDE, "hermes", "info", registration_for="req",
-                      in_reply_to="req", thread_id="req", origin_session=sid,
-                      registration_proof=hashlib.sha256(f"{challenge}:{sid}".encode()).hexdigest())
+        (challenge,) = self.sql("SELECT challenge FROM enrollments")[0]
+        self.mail.add(
+            "verify",
+            app.CLAUDE,
+            "hermes",
+            "info",
+            registration_for="req",
+            in_reply_to="req",
+            thread_id="req",
+            origin_session=sid,
+            registration_proof=hashlib.sha256(f"{challenge}:{sid}".encode()).hexdigest(),
+        )
         self.mail.get_calls = 0
         self.tick()
         self.assertEqual(self.mail.get_calls, 1)
@@ -110,9 +122,13 @@ class JournalTest(Case):
         self.assertEqual(len(self.hooks), 1)
 
     def test_upgrade_v1_preserves_evidence(self):
-        self.sql("CREATE TABLE mail(id TEXT PRIMARY KEY, sender TEXT,target TEXT,state TEXT,"
-                 "sent INTEGER, attempts INTEGER DEFAULT 0,due INTEGER DEFAULT 0)")
-        self.sql("CREATE TABLE replies(parent TEXT,sender TEXT,recipient TEXT,PRIMARY KEY(parent,sender,recipient))")
+        self.sql(
+            "CREATE TABLE mail(id TEXT PRIMARY KEY, sender TEXT,target TEXT,state TEXT,"
+            "sent INTEGER, attempts INTEGER DEFAULT 0,due INTEGER DEFAULT 0)"
+        )
+        self.sql(
+            "CREATE TABLE replies(parent TEXT,sender TEXT,recipient TEXT,PRIMARY KEY(parent,sender,recipient))"
+        )
         self.sql("INSERT INTO mail(id,state) VALUES ('old','history')")
         self.sql("PRAGMA user_version=1")
         self.ask("old")
@@ -123,7 +139,7 @@ class JournalTest(Case):
 
     def test_unproven_project_answer_indexed_before_request_does_not_consume_it(self):
         self.initialize()
-        self.sql("INSERT INTO project_routes VALUES (?,?)", "demo", "session_" + "p"*24)
+        self.sql("INSERT INTO project_routes VALUES (?,?)", "demo", "session_" + "p" * 24)
         self.reply("early", "req", app.CLAUDE, app.GROK)
         self.ask("req", app.GROK, app.CLAUDE, mode="new", project="demo")
         self.tick()

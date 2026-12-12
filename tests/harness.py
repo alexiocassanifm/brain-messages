@@ -1,4 +1,5 @@
 """Temporary dispatcher state and synthetic endpoints. No external credentials."""
+
 from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
 import json
@@ -23,17 +24,29 @@ class Case(unittest.TestCase):
         self.root = Path(tmp.name)
         self.mail = Mailbox()
         self.hooks, self.chats = [], []
-        self.config = {"reader": "cli",
-                       app.GROK: {"url": "https://api2.cursor.sh/incoming", "key": "fixture"},
-                       app.CLAUDE: {"url": "https://api.anthropic.com/incoming", "key": "fixture"}}
+        self.config = {
+            "reader": "cli",
+            app.GROK: {"url": "https://api2.cursor.sh/incoming", "key": "fixture"},
+            app.CLAUDE: {"url": "https://api.anthropic.com/incoming", "key": "fixture"},
+        }
         self.save()
 
     def command(self, *args, ok=True, env=None):
-        opts = dict(HOME=str(self.root), BRAIN_STATE_DIR=str(self.root), PATH=os.environ["PATH"],
-                    PYTHONDONTWRITEBYTECODE="1")
+        opts = dict(
+            HOME=str(self.root),
+            BRAIN_STATE_DIR=str(self.root),
+            PATH=os.environ["PATH"],
+            PYTHONDONTWRITEBYTECODE="1",
+        )
         opts.update(env or {})
-        res = subprocess.run([BASE / "brain-messages", *args], env=opts, cwd=self.root, text=True,
-                             capture_output=True, timeout=15)
+        res = subprocess.run(
+            [BASE / "brain-messages", *args],
+            env=opts,
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
         self.assertNotIn("fixture", res.stdout + res.stderr)
         self.assertNotIn("session_", res.stdout + res.stderr)
         if ok:
@@ -58,9 +71,13 @@ class Case(unittest.TestCase):
     def tick(self, *args, mailbox=None, webhook=None, cloud=None):
         output = StringIO()
         with redirect_stdout(output), redirect_stderr(output):
-            app.main(list(args), root=self.root, mailbox=mailbox or self.mail,
-                     webhook=webhook or (lambda target, mid, config: self.hooks.append((target, mid))),
-                     cloud=cloud or (lambda session, prompt: self.chats.append((session, prompt))))
+            app.main(
+                list(args),
+                root=self.root,
+                mailbox=mailbox or self.mail,
+                webhook=webhook or (lambda target, mid, config: self.hooks.append((target, mid))),
+                cloud=cloud or (lambda session, prompt: self.chats.append((session, prompt))),
+            )
         return output.getvalue()
 
     def initialize(self):

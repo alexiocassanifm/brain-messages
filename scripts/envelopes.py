@@ -1,12 +1,22 @@
 """A flat, bounded wire format. Untrusted Markdown is always serialized again."""
+
 import hashlib
 import json
 import re
 
 from adapters import ADDRESS, ID
 
-EXTRA = {"priority", "created_at", "references", "mode", "project", "origin_session",
-         "registration_for", "registration_proof", "in_reply_to"}
+EXTRA = {
+    "priority",
+    "created_at",
+    "references",
+    "mode",
+    "project",
+    "origin_session",
+    "registration_for",
+    "registration_proof",
+    "in_reply_to",
+}
 FIELDS = {"id", "from", "to", "thread_id", "kind"} | EXTRA
 KINDS = {"request", "result", "blocked", "ack", "info", "receipt"}
 PREFIX = "agent-messages/"
@@ -62,11 +72,18 @@ def prepare(actor, data, addresses):
             raise ValueError("Missing message field")
     for k, v in message.items():
         if k in ("to", "references"):
-            if not isinstance(v, list) or len(v) > 20 or not all(
-                    isinstance(x, str) and 0 < len(x) <= 256 and x.isprintable() for x in v):
+            if (
+                not isinstance(v, list)
+                or len(v) > 20
+                or not all(isinstance(x, str) and 0 < len(x) <= 256 and x.isprintable() for x in v)
+            ):
                 raise ValueError("Expected a small string list")
-        elif (not isinstance(v, str) or not v.strip() or "\0" in v
-              or (k != "body" and (len(v) > 256 or not v.isprintable()))):
+        elif (
+            not isinstance(v, str)
+            or not v.strip()
+            or "\0" in v
+            or (k != "body" and (len(v) > 256 or not v.isprintable()))
+        ):
             raise ValueError("Invalid text field")
     for k in ("id", "thread_id", "in_reply_to", "registration_for", "project"):
         if k in message and not ID.fullmatch(message[k]):
@@ -97,23 +114,42 @@ def prepare(actor, data, addresses):
 
 
 def render(message):
-    fields = {"type": "note", "tags": ["agent-message"],
-              **{k: v for k, v in message.items() if k != "body"}}
-    header = "\n".join(f"{k}: {json.dumps(value, ensure_ascii=False)}" for k, value in fields.items())
+    fields = {
+        "type": "note",
+        "tags": ["agent-message"],
+        **{k: v for k, v in message.items() if k != "body"},
+    }
+    header = "\n".join(
+        f"{k}: {json.dumps(value, ensure_ascii=False)}" for k, value in fields.items()
+    )
     return f"---\n{header}\n---\n{message['body']}\n"
 
 
 def digest(message):
-    return hashlib.sha256(json.dumps(message, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(message, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def verified_page(page, slug, expected):
-    if (not page or page.get("slug") != slug or page.get("source_id") != "default"
-            or "agent-message" not in page.get("tags", []) or page.get("deleted_at")):
+    if (
+        not page
+        or page.get("slug") != slug
+        or page.get("source_id") != "default"
+        or "agent-message" not in page.get("tags", [])
+        or page.get("deleted_at")
+    ):
         raise RuntimeError("Stored message unavailable")
     meta = {k: v for k, v in page["frontmatter"].items() if k in FIELDS}
     data = dict(meta, title=page["title"], body=page["compiled_truth"].strip())
     if digest(data) != expected:
         raise RuntimeError("Stored envelope changed. Reconcile with the operator.")
-    return dict(slug=slug, source_id="default", frontmatter=meta, title=page["title"],
-                tags=["agent-message"], compiled_truth=data["body"], created_at=page["created_at"])
+    return dict(
+        slug=slug,
+        source_id="default",
+        frontmatter=meta,
+        title=page["title"],
+        tags=["agent-message"],
+        compiled_truth=data["body"],
+        created_at=page["created_at"],
+    )

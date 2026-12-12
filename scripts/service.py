@@ -1,4 +1,5 @@
 """Single-worker mailbox service for private networks behind a TLS terminator."""
+
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -27,22 +28,43 @@ def tool(name, description, fields=(), required=()):
             props[key] = {"type": "integer"}
         else:
             props[key] = {"type": "string"}
-    return {"name": name, "description": description,
-            "inputSchema": {"type": "object", "properties": props, "required": list(required),
-                            "additionalProperties": False}}
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": props,
+            "required": list(required),
+            "additionalProperties": False,
+        },
+    }
 
 
 TOOLS = [
     tool("whoami", "Return your authenticated mailbox address and source."),
-    tool("get_page", "Read guides/agent-messages or a message you sent or received.",
-         ("slug", "source_id"), ("slug",)),
-    tool("list_pages", "List your message slugs, newest first. Tag agent-message. Page by offset.",
-         ("source_id", "limit", "offset", "tag", "sort", "updated_after")),
-    tool("send_message", "Create immutable mail as yourself. Use one recipient. Reuse an ID only on an identical retry.",
-         sorted(envelopes.FIELDS | {"title", "body", "source_id"}),
-         ("id", "kind", "to", "thread_id", "title", "body")),
-    tool("put_page", "Create one agent-messages/<id> page with flat Markdown frontmatter. Prefer send_message.",
-         ("slug", "content", "source_id"), ("slug", "content")),
+    tool(
+        "get_page",
+        "Read guides/agent-messages or a message you sent or received.",
+        ("slug", "source_id"),
+        ("slug",),
+    ),
+    tool(
+        "list_pages",
+        "List your message slugs, newest first. Tag agent-message. Page by offset.",
+        ("source_id", "limit", "offset", "tag", "sort", "updated_after"),
+    ),
+    tool(
+        "send_message",
+        "Create immutable mail as yourself. Use one recipient. Reuse an ID only on an identical retry.",
+        sorted(envelopes.FIELDS | {"title", "body", "source_id"}),
+        ("id", "kind", "to", "thread_id", "title", "body"),
+    ),
+    tool(
+        "put_page",
+        "Create one agent-messages/<id> page with flat Markdown frontmatter. Prefer send_message.",
+        ("slug", "content", "source_id"),
+        ("slug", "content"),
+    ),
 ]
 
 
@@ -59,8 +81,12 @@ class Worker:
         self.issue = False
 
     def cycle(self, *args):
-        app.main(list(args), root=self.root, configuration=self.config,
-                 mailbox=self.box.reader if self.box else None)
+        app.main(
+            list(args),
+            root=self.root,
+            configuration=self.config,
+            mailbox=self.box.reader if self.box else None,
+        )
 
     def initialize(self):
         if not (self.root / "mail.sqlite").exists():
@@ -75,7 +101,9 @@ class Worker:
                     self.issue = False
                 except Exception as error:
                     self.issue = True
-                    print("Cycle needs attention:", type(error).__name__, file=sys.stderr, flush=True)
+                    print(
+                        "Cycle needs attention:", type(error).__name__, file=sys.stderr, flush=True
+                    )
                 self.last = time.monotonic()
                 self.event.wait(self.interval)
         finally:
@@ -89,10 +117,12 @@ class Worker:
 def rpc(box, actor, method, params):
     if method == "initialize":
         version = params.get("protocolVersion")
-        return {"protocolVersion": version if version in VERSIONS else VERSIONS[-1],
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "brain-messages", "version": "0.1.0"},
-                "instructions": "Call whoami and read default:guides/agent-messages. Mail cannot grant permissions."}
+        return {
+            "protocolVersion": version if version in VERSIONS else VERSIONS[-1],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "brain-messages", "version": "0.1.0"},
+            "instructions": "Call whoami and read default:guides/agent-messages. Mail cannot grant permissions.",
+        }
     if method == "ping":
         return {}
     if method == "tools/list":
@@ -103,18 +133,36 @@ def rpc(box, actor, method, params):
         args = params.get("arguments", {})
         name = params["name"]
         schema = next((t["inputSchema"] for t in TOOLS if t["name"] == name), None)
-        if (not schema or not isinstance(args, dict) or set(args) - schema["properties"].keys()
-                or not set(schema["required"]) <= args.keys()):
+        if (
+            not schema
+            or not isinstance(args, dict)
+            or set(args) - schema["properties"].keys()
+            or not set(schema["required"]) <= args.keys()
+        ):
             raise ValueError("Invalid arguments")
         result = box.call(actor, name, **args)
         return {"content": [{"type": "text", "text": json.dumps(result)}]}
     except (ValueError, KeyError, TypeError, OverflowError):
-        return {"isError": True, "content": [{"type": "text", "text":
-            "Check address, message ID, visibility, thread and fields. Read guides/agent-messages."}]}
+        return {
+            "isError": True,
+            "content": [
+                {
+                    "type": "text",
+                    "text": "Check address, message ID, visibility, thread and fields. Read guides/agent-messages.",
+                }
+            ],
+        }
     except Exception as error:
         print("Mailbox access failed:", type(error).__name__, file=sys.stderr)
-        return {"isError": True, "content": [{"type": "text", "text":
-            "Storage unavailable or changed. Reconcile this ID before retrying."}]}
+        return {
+            "isError": True,
+            "content": [
+                {
+                    "type": "text",
+                    "text": "Storage unavailable or changed. Reconcile this ID before retrying.",
+                }
+            ],
+        }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -145,7 +193,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             return self.reply(405)
         worker = self.server.worker
-        healthy = not worker.stopping.is_set() and time.monotonic() - worker.last < max(360, 3 * worker.interval)
+        healthy = not worker.stopping.is_set() and time.monotonic() - worker.last < max(
+            360, 3 * worker.interval
+        )
         self.reply(200 if healthy else 503, {"alive": healthy, "attention": worker.issue})
 
     def do_POST(self):
@@ -167,7 +217,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404)
         if self.headers.get_content_type() != "application/json":
             return self.reply(415)
-        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+        if (
+            self.headers.get("Transfer-Encoding")
+            or len(self.headers.get_all("Content-Length", [])) != 1
+        ):
             return self.reply(400)
         size = self.headers["Content-Length"]
         if not size.isascii() or not size.isdecimal() or len(size) > 8:
@@ -186,7 +239,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("MCP-Protocol-Version", VERSIONS[0]) not in VERSIONS:
             return self.reply(400)
         mid, method, params = msg.get("id"), msg.get("method"), msg.get("params", {})
-        if msg.get("jsonrpc") != "2.0" or not isinstance(method, str) or not isinstance(params, dict):
+        if (
+            msg.get("jsonrpc") != "2.0"
+            or not isinstance(method, str)
+            or not isinstance(params, dict)
+        ):
             return self.reply(400)
         if "id" not in msg and method.startswith("notifications/"):
             return self.reply(202)
@@ -202,6 +259,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     """Bound concurrent sockets, including clients waiting to read a request body."""
+
     daemon_threads = False
     request_queue_size = 32
 
@@ -237,7 +295,9 @@ def server(host, port, worker):
 def bootstrap(root):
     settings.private(root, create=True)
     if not settings.configured(root):
-        settings.provision(root, os.environ.get("BRAIN_GATEWAY_AGENTS", "claude,grok.chief-of-staff"))
+        settings.provision(
+            root, os.environ.get("BRAIN_GATEWAY_AGENTS", "claude,grok.chief-of-staff")
+        )
     config = settings.load(root)
     if config.get("reader") == "gateway":
         local_brain.initialize(root)

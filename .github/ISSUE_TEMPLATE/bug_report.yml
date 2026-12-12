@@ -1,0 +1,29 @@
+name: Report a bug
+description: Share a minimal synthetic example and the stage at which delivery stopped.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep keys, private messages, account IDs, internal URLs and logs out of the issue. For sensitive reports use SECURITY.md.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: OS, revision, GBrain version, reader type and adapters. Omit private names.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction
+      description: Use synthetic inputs only. Include the command or API operation and any retry.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+      description: Which step failed? Include only redacted status fields.
+    validations:
+      required: true

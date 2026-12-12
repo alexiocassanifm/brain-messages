@@ -1,6 +1,5 @@
 from harness import Case, app
 import json
-from urllib.error import HTTPError
 
 
 class OperatorTest(Case):
@@ -29,14 +28,18 @@ class OperatorTest(Case):
     def test_uncertain_needs_reconciliation_and_queues_only(self):
         self.initialize()
         self.ask()
+
         def lost(*args):
             raise TimeoutError
+
         with self.assertRaises(RuntimeError):
             self.tick(webhook=lost)
         self.assertIn("uncertain", self.command("status"))
         self.assertIn("confirm-not-delivered", self.command("retry", "req", ok=False))
         self.command("retry", "req", "--confirm-not-delivered")
-        self.assertEqual(self.sql("SELECT state,attempts FROM mail WHERE id='req'"), [("pending", 1)])
+        self.assertEqual(
+            self.sql("SELECT state,attempts FROM mail WHERE id='req'"), [("pending", 1)]
+        )
         self.tick()
         self.assertEqual(len(self.hooks), 1)
         self.command("retry", "req", "--confirm-not-delivered", ok=False)
@@ -50,8 +53,10 @@ class OperatorTest(Case):
         self.ask(sender=app.GROK, target=app.CLAUDE)
         self.tick()
         self.reply(sender=app.CLAUDE, target=app.GROK)
+
         def lost(*args):
             raise TimeoutError
+
         with self.assertRaises(RuntimeError):
             self.tick(webhook=lost)
         self.command("retry", "req", "--confirm-not-delivered", ok=False)
@@ -81,6 +86,7 @@ class OperatorTest(Case):
 
     def test_live_inbox_requires_no_journal_and_never_renders_content(self):
         import operations
+
         self.ask("req", app.GROK, app.CLAUDE)
         self.reply("answer", "req", app.CLAUDE, app.GROK)
         self.mail.add("notice", "chatgpt", "all", "info")
@@ -97,27 +103,36 @@ class OperatorTest(Case):
         self.ask(sender=app.GROK, target=app.CLAUDE)
         self.tick()
         self.reply(sender=app.CLAUDE, target=app.GROK)
+
         def lost(*args):
             raise TimeoutError
+
         with self.assertRaises(RuntimeError):
             self.tick(webhook=lost)
-        self.mail.add("received", app.GROK, app.CLAUDE, "receipt",
-                      thread_id="req", in_reply_to="reply")
+        self.mail.add(
+            "received", app.GROK, app.CLAUDE, "receipt", thread_id="req", in_reply_to="reply"
+        )
         self.tick()
         self.assertEqual(json.loads(self.command("status", "--json"))["attention"], [])
-        self.assertEqual(json.loads(self.command("trace", "req", "--json"))["return_state"], "received")
+        self.assertEqual(
+            json.loads(self.command("trace", "req", "--json"))["return_state"], "received"
+        )
         self.command("retry", "reply", "--confirm-not-delivered", ok=False)
-        self.assertEqual(self.hooks, [(app.CLAUDE,"req")])
+        self.assertEqual(self.hooks, [(app.CLAUDE, "req")])
 
     def test_ack_received_before_requeued_send_prevents_a_duplicate(self):
         self.initialize()
         self.ask()
+
         def lost(*args):
             raise TimeoutError
+
         with self.assertRaises(RuntimeError):
             self.tick(webhook=lost)
         self.command("retry", "req", "--confirm-not-delivered")
         self.mail.add("acked", app.GROK, "codex", "ack", thread_id="req", in_reply_to="req")
         self.tick()
         self.assertFalse(self.hooks)
-        self.assertEqual(self.sql("SELECT state,ack FROM mail WHERE id='req'"), [("accepted","acked")])
+        self.assertEqual(
+            self.sql("SELECT state,ack FROM mail WHERE id='req'"), [("accepted", "acked")]
+        )

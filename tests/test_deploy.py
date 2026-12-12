@@ -22,11 +22,17 @@ class DeployTest(unittest.TestCase):
         self.assertIn(":/data", compose)
         self.assertFalse((BASE / "railway.json").exists())
         spec = (BASE / ".railway/railway.ts").read_text()
-        for value in ('export const partial = "brain-messages"', '"/data": data',
-                      'healthcheck: "/health"', 'restartPolicyType: "ALWAYS"',
-                      'sleepApplication: false', 'replicas: 1', 'builder: "DOCKERFILE"'):
+        for value in (
+            'export const partial = "brain-messages"',
+            '"/data": data',
+            'healthcheck: "/health"',
+            'restartPolicyType: "ALWAYS"',
+            "sleepApplication: false",
+            "replicas: 1",
+            'builder: "DOCKERFILE"',
+        ):
             self.assertIn(value, spec)
         for forbidden in ("BRAIN_CONFIG_JSON", "secret", "publicDomain", "https://"):
             self.assertNotIn(forbidden, spec)
-        for script in ("entrypoint.sh","smoke.sh"):
+        for script in ("entrypoint.sh", "smoke.sh"):
             subprocess.run(["sh", "-n", str(BASE / "deploy" / script)], check=True)

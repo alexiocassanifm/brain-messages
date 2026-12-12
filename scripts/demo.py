@@ -1,4 +1,5 @@
 """Run a real dispatcher with synthetic mailbox pages and in-process endpoints."""
+
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -23,8 +24,13 @@ class Mailbox:
         stamp = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.pages))
         meta = {"id": mid, "from": sender, "to": [target], "kind": kind, "thread_id": mid, **fields}
         slug = "agent-messages/" + mid
-        self.pages[slug] = dict(slug=slug, source_id="default", frontmatter=meta,
-                                updated_at=stamp.isoformat(), created_at=stamp.isoformat())
+        self.pages[slug] = dict(
+            slug=slug,
+            source_id="default",
+            frontmatter=meta,
+            updated_at=stamp.isoformat(),
+            created_at=stamp.isoformat(),
+        )
 
     def __call__(self, tool, **args):
         if tool == "list_pages":
@@ -34,7 +40,7 @@ class Mailbox:
                 since = datetime.fromisoformat(args["updated_after"])
                 rows = [r for r in rows if datetime.fromisoformat(r["updated_at"]) > since]
             start = args["offset"]
-            return rows[start:start + args["limit"]]
+            return rows[start : start + args["limit"]]
         if tool == "get_page":
             self.get_calls += 1
             return self.pages[args["slug"]]
@@ -44,7 +50,9 @@ class Mailbox:
 def simulate(root):
     mail = Mailbox()
     config = {
-        "reader": "cli", "cloud": True, app.GROK: {"url": "https://api2.cursor.sh/demo", "key": "demo"}
+        "reader": "cli",
+        "cloud": True,
+        app.GROK: {"url": "https://api2.cursor.sh/demo", "key": "demo"},
     }
     sessions = {"session_" + label * 24: label.upper() for label in "ab"}
     notifications, returns, verified, steps = [], [], set(), []
@@ -52,7 +60,14 @@ def simulate(root):
     def tick(*args):
         # Reopen the private journal for every cycle just like a scheduler does.
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            app.main(list(args), root=root, mailbox=mail, webhook=webhook, cloud=cloud, configuration=config)
+            app.main(
+                list(args),
+                root=root,
+                mailbox=mail,
+                webhook=webhook,
+                cloud=cloud,
+                configuration=config,
+            )
 
     def webhook(target, mid, config):
         if target != app.GROK:
@@ -70,9 +85,17 @@ def simulate(root):
             if not challenge:
                 raise RuntimeError("No private origin challenge")
             proof = hashlib.sha256(f"{challenge[1]}:{session}".encode()).hexdigest()
-            mail.add("proof-" + chat.lower(), app.CLAUDE, "hermes", "info",
-                     registration_for=request, origin_session=session, registration_proof=proof,
-                     in_reply_to=request, thread_id=request)
+            mail.add(
+                "proof-" + chat.lower(),
+                app.CLAUDE,
+                "hermes",
+                "info",
+                registration_for=request,
+                origin_session=session,
+                registration_proof=proof,
+                in_reply_to=request,
+                thread_id=request,
+            )
             verified.add(chat)
             return
         delivery = re.search(r"request ([\w-]+)\. Read default:agent-messages/([\w-]+)", prompt)
@@ -93,20 +116,22 @@ def simulate(root):
     steps.append("Hermes    -> Journal       A and B verified, state reopened")
     for key in ("b", "a"):
         parent = "ask-" + key
-        mail.add("reply-" + key, app.GROK, app.CLAUDE, "result",
-                 thread_id=parent, in_reply_to=parent)
+        mail.add(
+            "reply-" + key, app.GROK, app.CLAUDE, "result", thread_id=parent, in_reply_to=parent
+        )
         steps.append(f"Grok      -> GBrain        reply-{key} for {parent}")
         tick()
-    mail.add("duplicate-b", app.GROK, app.CLAUDE, "result",
-             thread_id="ask-b", in_reply_to="ask-b")
+    mail.add("duplicate-b", app.GROK, app.CLAUDE, "result", thread_id="ask-b", in_reply_to="ask-b")
     tick()
     tick()
     if notifications != ["ask-a", "ask-b"] or returns != [
-            dict(chat=k.upper(), request="ask-" + k, reply="reply-" + k) for k in ("b", "a")]:
+        dict(chat=k.upper(), request="ask-" + k, reply="reply-" + k) for k in ("b", "a")
+    ]:
         raise RuntimeError("Demo delivery verification failed")
     steps.append("Grok      -> GBrain        duplicate for B ignored")
-    return dict(mode="simulation", verified=True, steps=steps,
-                notifications=notifications, returns=returns)
+    return dict(
+        mode="simulation", verified=True, steps=steps, notifications=notifications, returns=returns
+    )
 
 
 def show(step=False, as_json=False):

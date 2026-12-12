@@ -1,4 +1,5 @@
 """Fixed-destination outbound adapters. Only a validated message ID crosses the boundary."""
+
 import hashlib
 import hmac
 import json
@@ -42,9 +43,11 @@ def generic(mid, key, now):
 
 
 def claude(mid, key, now):
-    return {"text": mid}, {"Authorization": "Bearer " + key,
-                           "anthropic-version": "2023-06-01",
-                           "anthropic-beta": "experimental-cc-routine-2026-04-01"}
+    return {"text": mid}, {
+        "Authorization": "Bearer " + key,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "experimental-cc-routine-2026-04-01",
+    }
 
 
 def openclaw(mid, key, now):
@@ -56,8 +59,13 @@ def hermes(mid, key, now):
 
 
 # HTTP providers implement (mid, key, unix_seconds) -> (JSON payload, headers).
-ENCODERS = {"claude": claude, "grok": generic, "webhook": generic,
-            "openclaw": openclaw, "hermes": hermes}
+ENCODERS = {
+    "claude": claude,
+    "grok": generic,
+    "webhook": generic,
+    "openclaw": openclaw,
+    "hermes": hermes,
+}
 
 
 def kind(target, hook):
@@ -78,8 +86,13 @@ def cloud_enabled(config):
 
 
 def validate_hook(target, hook):
-    if (not isinstance(hook, dict) or not isinstance(target, str) or not ADDRESS.fullmatch(target)
-            or target == "all" or type(hook.get("returns", False)) is not bool):
+    if (
+        not isinstance(hook, dict)
+        or not isinstance(target, str)
+        or not ADDRESS.fullmatch(target)
+        or target == "all"
+        or type(hook.get("returns", False)) is not bool
+    ):
         raise ValueError("Invalid adapter address or return policy")
     adapter = kind(target, hook)
     if not isinstance(adapter, str) or adapter not in {*ENCODERS, "codex"}:
@@ -88,23 +101,42 @@ def validate_hook(target, hook):
         if (target == address) != (adapter == provider):
             raise ValueError("Provider and address must match")
     if adapter == "codex":
-        if (target != "codex" or not isinstance(hook.get("session"), str)
-                or not UUID.fullmatch(hook["session"])
-                or any(not isinstance(hook.get(k), str) or not Path(hook[k]).is_absolute()
-                       for k in ("workspace", "home", "executable"))
-                or Path(hook["executable"]).name != "codex"):
+        if (
+            target != "codex"
+            or not isinstance(hook.get("session"), str)
+            or not UUID.fullmatch(hook["session"])
+            or any(
+                not isinstance(hook.get(k), str) or not Path(hook[k]).is_absolute()
+                for k in ("workspace", "home", "executable")
+            )
+            or Path(hook["executable"]).name != "codex"
+        ):
             raise ValueError("Codex requires an explicit session UUID and absolute operator paths")
         return
     host = HOSTS.get(target, hook.get("host"))
     url, key = hook.get("url"), hook.get("key")
-    if (not isinstance(host, str) or not DNS.fullmatch(host) or hook.get("host", host) != host
-            or not isinstance(url, str) or not isinstance(key, str) or not key or not url
-            or "REPLACE_ME" in url + key or "\\" in url or "#" in url
-            or any(not 33 <= ord(c) <= 126 for c in url + key)):
+    if (
+        not isinstance(host, str)
+        or not DNS.fullmatch(host)
+        or hook.get("host", host) != host
+        or not isinstance(url, str)
+        or not isinstance(key, str)
+        or not key
+        or not url
+        or "REPLACE_ME" in url + key
+        or "\\" in url
+        or "#" in url
+        or any(not 33 <= ord(c) <= 126 for c in url + key)
+    ):
         raise ValueError("Check HTTPS hook host, path and private key")
     parsed = urlsplit(url)
-    if (parsed.scheme != "https" or parsed.netloc != host or not parsed.path.strip("/")
-            or parsed.username is not None or parsed.fragment):
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != host
+        or not parsed.path.strip("/")
+        or parsed.username is not None
+        or parsed.fragment
+    ):
         raise ValueError("Unexpected webhook destination")
     if adapter == "hermes" and key == "INSECURE_NO_AUTH":
         raise ValueError("Provide a dedicated Hermes signing key")
@@ -122,7 +154,8 @@ def make_request(target, mid, config, now=None):
     if adapter == "hermes":
         signed = str(now).encode() + b"." + data
         headers["X-Webhook-Signature-V2"] = hmac.new(
-            hook["key"].encode(), signed, hashlib.sha256).hexdigest()
+            hook["key"].encode(), signed, hashlib.sha256
+        ).hexdigest()
     headers.update({"Content-Type": "application/json", "Idempotency-Key": mid})
     return Request(hook["url"], data=data, headers=headers)
 
@@ -130,11 +163,28 @@ def make_request(target, mid, config, now=None):
 def run_codex(hook, mid):
     """One explicit, locally registered CLI thread. Never fall back to the last session."""
     result = subprocess.run(
-        [hook["executable"], "exec", "--sandbox", "read-only", "resume", "--json",
-         hook["session"], prompt(mid)],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180, check=True,
-        cwd=hook["workspace"], env={"CODEX_HOME": hook["home"], "HOME": hook["home"],
-        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"})
+        [
+            hook["executable"],
+            "exec",
+            "--sandbox",
+            "read-only",
+            "resume",
+            "--json",
+            hook["session"],
+            prompt(mid),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=True,
+        cwd=hook["workspace"],
+        env={
+            "CODEX_HOME": hook["home"],
+            "HOME": hook["home"],
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        },
+    )
     events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     ids = [e.get("thread_id") for e in events if e.get("type") == "thread.started"]
     if ids != [hook["session"]] or not any(e.get("type") == "turn.completed" for e in events):

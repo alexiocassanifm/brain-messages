@@ -1,4 +1,5 @@
 """Agent-scoped MCP operations over an exclusively owned GBrain mailbox."""
+
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import fcntl
@@ -26,6 +27,7 @@ class Mailbox:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS terminal ON posts(parent)
                        WHERE kind IN ('result','blocked')""")
             db.execute("CREATE INDEX IF NOT EXISTS published ON posts(posted,seq)")
+            db.execute("CREATE INDEX IF NOT EXISTS children ON posts(parent,kind)")
 
     @contextmanager
     def database(self):
@@ -57,20 +59,36 @@ class Mailbox:
         parent = message.get("in_reply_to")
         if not parent:
             return
-        row = db.execute("SELECT * FROM posts WHERE mid=? AND posted IS NOT NULL", (parent,)).fetchone()
+        row = db.execute(
+            "SELECT * FROM posts WHERE mid=? AND posted IS NOT NULL", (parent,)
+        ).fetchone()
         kind, actor, receiver = message["kind"], message["from"], message["to"][0]
         if not row or row["thread"] != message["thread_id"]:
             raise ValueError("Invalid reply route")
+        if (
+            kind == "receipt"
+            and db.execute(
+                "SELECT 1 FROM posts WHERE parent=? AND kind='receipt' AND mid<>?",
+                (parent, message["id"]),
+            ).fetchone()
+        ):
+            raise ValueError("Read receipt already reserved")
         if kind == "info" and actor == "claude" and receiver == "hermes" and row["sender"] == actor:
             return
-        if (row["sender"] != receiver or row["recipient"] != actor
-                or (kind == "receipt" and row["kind"] not in ("result", "blocked"))
-                or (kind != "receipt" and row["kind"] != "request")):
+        if (
+            row["sender"] != receiver
+            or row["recipient"] != actor
+            or (kind == "receipt" and row["kind"] not in ("result", "blocked"))
+            or (kind != "receipt" and row["kind"] != "request")
+        ):
             raise ValueError("Invalid reply route")
 
     def check_project_proof(self, db, message):
-        if (message["from"] != adapters.CLAUDE or message["to"] != [adapters.GROK]
-                or message["kind"] not in ("result", "blocked")):
+        if (
+            message["from"] != adapters.CLAUDE
+            or message["to"] != [adapters.GROK]
+            or message["kind"] not in ("result", "blocked")
+        ):
             return
         parent = message["in_reply_to"]
         slug = envelopes.PREFIX + parent
@@ -80,6 +98,7 @@ class Mailbox:
             return
         # A rejected proof must leave the single terminal slot available for correction.
         from agent_dispatch import verified_enrollment
+
         path = self.root / "mail.sqlite"
         if not path.is_file() or message.get("registration_for") != parent:
             raise ValueError("Missing registration proof")
@@ -103,10 +122,19 @@ class Mailbox:
                     if page is not None:
                         raise ValueError("Message ID unavailable")
                     try:
-                        db.execute("""INSERT INTO posts(mid,sender,recipient,kind,thread,parent,digest)
+                        db.execute(
+                            """INSERT INTO posts(mid,sender,recipient,kind,thread,parent,digest)
                                     VALUES(?,?,?,?,?,?,?)""",
-                                   (mid, actor, message["to"][0], message["kind"], message["thread_id"],
-                                    message.get("in_reply_to"), fingerprint))
+                            (
+                                mid,
+                                actor,
+                                message["to"][0],
+                                message["kind"],
+                                message["thread_id"],
+                                message.get("in_reply_to"),
+                                fingerprint,
+                            ),
+                        )
                     except sqlite3.IntegrityError:
                         raise ValueError("A terminal answer has already been reserved") from None
             # Reserve before GBrain I/O. Only an identical retry can finish an interrupted write.
@@ -115,8 +143,10 @@ class Mailbox:
                 page = self.run("get", slug)
             envelopes.verified_page(page, slug, fingerprint)
             with self.database() as db:
-                changed = db.execute("UPDATE posts SET posted=? WHERE mid=? AND posted IS NULL",
-                                     (datetime.now(timezone.utc).isoformat(), mid))
+                changed = db.execute(
+                    "UPDATE posts SET posted=? WHERE mid=? AND posted IS NULL",
+                    (datetime.now(timezone.utc).isoformat(), mid),
+                )
         if self.wake and changed.rowcount:
             self.wake()
         return {"slug": slug, "source_id": "default", "id": mid, "state": "stored"}
@@ -127,23 +157,42 @@ class Mailbox:
                 guide = self.run("get", slug)
             if not guide or guide.get("source_id") != "default" or guide.get("slug") != slug:
                 raise RuntimeError("Guide unavailable")
-            return {k: guide[k] for k in ("slug", "title", "source_id", "compiled_truth") if k in guide}
+            return {
+                k: guide[k] for k in ("slug", "title", "source_id", "compiled_truth") if k in guide
+            }
         if not isinstance(slug, str) or not slug.startswith(envelopes.PREFIX):
             raise ValueError("Unsupported page")
         mid = slug.removeprefix(envelopes.PREFIX)
         if not adapters.ID.fullmatch(mid):
             raise ValueError("Unsupported message ID")
         with self.database() as db:
-            row = db.execute("""SELECT digest FROM posts WHERE mid=? AND posted IS NOT NULL AND
-                (? IS NULL OR sender=? OR recipient IN (?, 'all'))""", (mid, actor, actor, actor)).fetchone()
+            row = db.execute(
+                """SELECT digest FROM posts WHERE mid=? AND posted IS NOT NULL AND
+                (? IS NULL OR sender=? OR recipient IN (?, 'all'))""",
+                (mid, actor, actor, actor),
+            ).fetchone()
         if not row:
             return None
         with self.exclusive():
             return envelopes.verified_page(self.run("get", slug), slug, row["digest"])
 
-    def rows(self, actor, limit=50, offset=0, updated_after=None, tag="agent-message", sort="updated_desc"):
-        if (tag != "agent-message" or sort != "updated_desc" or type(limit) is not int
-                or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset < 2**31):
+    def rows(
+        self,
+        actor,
+        limit=50,
+        offset=0,
+        updated_after=None,
+        tag="agent-message",
+        sort="updated_desc",
+    ):
+        if (
+            tag != "agent-message"
+            or sort != "updated_desc"
+            or type(limit) is not int
+            or not 1 <= limit <= 100
+            or type(offset) is not int
+            or not 0 <= offset < 2**31
+        ):
             raise ValueError("Invalid mailbox page")
         since = ""
         if updated_after is not None:
@@ -152,12 +201,20 @@ class Mailbox:
                 raise ValueError("An explicit timezone is required")
             since = timestamp.astimezone(timezone.utc).isoformat()
         with self.database() as db:
-            records = db.execute("""SELECT mid,posted FROM posts WHERE posted>? AND
+            records = db.execute(
+                """SELECT mid,posted FROM posts WHERE posted>? AND
                  (? IS NULL OR sender=? OR recipient IN (?, 'all'))
                  ORDER BY posted DESC, seq DESC LIMIT ? OFFSET ?""",
-                 (since, actor, actor, actor, limit, offset)).fetchall()
-        return [{"slug": envelopes.PREFIX + row["mid"], "source_id": "default",
-                 "updated_at": row["posted"]} for row in records]
+                (since, actor, actor, actor, limit, offset),
+            ).fetchall()
+        return [
+            {
+                "slug": envelopes.PREFIX + row["mid"],
+                "source_id": "default",
+                "updated_at": row["posted"],
+            }
+            for row in records
+        ]
 
     def reader(self, tool, source_id="default", **args):
         """Private dispatcher API. Never expose this unscoped reader over HTTP."""

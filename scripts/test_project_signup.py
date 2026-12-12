@@ -1,20 +1,31 @@
-import runpy, sqlite3, tempfile, pathlib, sys, hashlib
+import json
+import runpy
+import sqlite3
+import tempfile
+import pathlib
+import sys
+import hashlib
 
-g = runpy.run_path(str(pathlib.Path(__file__).with_name("agent_dispatch.py")))[
-    "main"
-].__globals__
+g = runpy.run_path(str(pathlib.Path(__file__).with_name("agent_dispatch.py")))["main"].__globals__
 tmp = tempfile.TemporaryDirectory()
 root = pathlib.Path(tmp.name)
 g["ROOT"] = root
-(root / "credentials.json").write_text("{}")
+(root / "credentials.json").write_text(
+    json.dumps(
+        {
+            "reader": "cli",
+            "claude": {"url": "https://api.anthropic.com/incoming", "key": "fixture"},
+            "grok.chief-of-staff": {"url": "https://api2.cursor.sh/incoming", "key": "fixture"},
+        }
+    )
+)
+(root / "credentials.json").chmod(0o600)
 g["reader"] = lambda cfg: None
 pages = {"old": {}}
-g["brain"]["message_slugs"] = lambda call: [
-    "agent-messages/" + k for k in reversed(pages)
+g["brain"]["message_rows"] = lambda call, since: [
+    {"slug": "agent-messages/" + k} for k in reversed(pages)
 ]
-g["brain"]["message_page"] = lambda call, slug: dict(
-    frontmatter=pages[slug.split("/")[1]]
-)
+g["brain"]["message_page"] = lambda call, slug: dict(frontmatter=pages[slug.split("/")[1]])
 
 
 def tick(*args):
@@ -34,9 +45,7 @@ g["notify"] = lambda target, mid, cfg: log.append((target, mid))
 
 
 def msg(i, s, t, k, **kwargs):
-    pages[i] = dict(
-        {"id": i, "from": s, "to": [t], "kind": k, "thread_id": i}, **kwargs
-    )
+    pages[i] = dict({"id": i, "from": s, "to": [t], "kind": k, "thread_id": i}, **kwargs)
 
 
 a, b = g["CLAUDE"], g["GROK"]
@@ -65,14 +74,10 @@ assert len(log) == 1 and log[0][0] == sid
 
 
 def route():
-    return db.execute(
-        "select session from project_routes where project='demo-project'"
-    ).fetchone()
+    return db.execute("select session from project_routes where project='demo-project'").fetchone()
 
 
-challenge = db.execute(
-    "select challenge from project_signups where request='first'"
-).fetchone()[0]
+challenge = db.execute("select challenge from project_signups where request='first'").fetchone()[0]
 assert challenge in log[0][1] and not route()
 params = dict(
     thread_id="first",
@@ -117,9 +122,7 @@ tick()
 tick()
 assert len(log) == 3 and log[-1][0] == sid and "NEW sibling" in log[-1][1]
 child = "session_" + "e" * 24
-challenge = db.execute(
-    "select challenge from enrollments where request='new'"
-).fetchone()[0]
+challenge = db.execute("select challenge from enrollments where request='new'").fetchone()[0]
 reply = dict(
     thread_id="new",
     in_reply_to="new",
@@ -131,17 +134,15 @@ msg("receipt", a, b, "ack", thread_id="new", in_reply_to="new")
 msg("forged", a, b, "result", **(reply | dict(registration_proof="0" * 64)))
 msg("wrong-project", a, b, "result", **reply, project="other")
 tick()
-assert len(log) == 3 and db.execute(
-    "select state from mail where id='new'"
-).fetchone() == ("accepted",)
+assert len(log) == 3 and db.execute("select state from mail where id='new'").fetchone() == (
+    "accepted",
+)
 msg("returned", a, b, "result", **reply)
 tick()
 msg("second", a, b, "result", **reply)
 tick()
 assert log[3:] == [(b, "returned")]
-assert db.execute("select state, attempts from grok_returns").fetchall() == [
-    ("queued", 1)
-]
+assert db.execute("select state, attempts from hook_returns").fetchall() == [("queued", 1)]
 msg("generic", b, a, "request")
 tick()
 msg("stop", a, b, "blocked", thread_id="generic", in_reply_to="generic")
@@ -161,29 +162,27 @@ def lost(*args):
 g["notify"] = lost
 try:
     tick()
-except TimeoutError:
-    pass
-g["deliver_grok_returns"](db, {})
+except RuntimeError as error:
+    assert "Check webhook reply delivery" in str(error)
+g["deliver_hook_returns"](db, {})
 assert log.count("timeout") == 1
-assert db.execute(
-    "select state from grok_returns where request='timeout'"
-).fetchone() == ("uncertain",)
+assert db.execute("select state from hook_returns where request='timeout'").fetchone() == (
+    "uncertain",
+)
 with db:
-    db.execute("update grok_returns set state='queued' where request='timeout'")
-assert db.execute(
-    "select challenge from project_signups where request='first'"
-).fetchone() == (None,)
+    db.execute("update hook_returns set state='queued' where request='timeout'")
+assert db.execute("select challenge from project_signups where request='first'").fetchone() == (
+    None,
+)
 signup("stale", "stale", "session_" + "d" * 24)
 tick()
 with db:
     db.execute("update project_signups set created=1 where request='stale'")
 tick()
-assert db.execute(
-    "select challenge from project_signups where request='stale'"
-).fetchone() == (None,)
-assert db.execute("select count(*) from project_routes").fetchone() == (2,)
-print(
-    "PASS: verified signup, collision, replay, expiry, malformed proof, project dispatch"
+assert db.execute("select challenge from project_signups where request='stale'").fetchone() == (
+    None,
 )
+assert db.execute("select count(*) from project_routes").fetchone() == (2,)
+print("PASS: verified signup, collision, replay, expiry, malformed proof, project dispatch")
 db.close()
 tmp.cleanup()

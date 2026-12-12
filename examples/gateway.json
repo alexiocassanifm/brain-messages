@@ -1,0 +1,14 @@
+{
+  "reader": "gateway",
+  "agents": {
+    "claude": "REPLACE_ME_CLAUDE_MAILBOX_KEY",
+    "grok.chief-of-staff": "REPLACE_ME_GROK_MAILBOX_KEY",
+    "codex": "REPLACE_ME_CODEX_MAILBOX_KEY"
+  },
+  "cloud": false,
+  "hooks": {},
+  "interval": 60,
+  "batch_size": 1,
+  "hourly_limit": 12,
+  "reconcile_seconds": 21600
+}

@@ -1,5 +1,20 @@
 {
-  "oauth": {"client_id": "REPLACE_ME", "client_secret": "REPLACE_ME"},
-  "claude": {"url": "https://api.anthropic.com/REPLACE_ME", "key": "REPLACE_ME"},
-  "grok.chief-of-staff": {"url": "https://api2.cursor.sh/REPLACE_ME", "key": "REPLACE_ME"}
+  "reader": "mcp",
+  "mcp_url": "https://brain.example.org/mcp",
+  "oauth": {
+    "client_id": "REPLACE_ME_READ_ID",
+    "client_secret": "REPLACE_ME_READ_SECRET"
+  },
+  "cloud": false,
+  "hooks": {
+    "claude": {
+      "url": "https://api.anthropic.com/REPLACE_ME_CLAUDE_PATH",
+      "key": "REPLACE_ME_CLAUDE_ROUTINE_KEY"
+    },
+    "grok.chief-of-staff": {
+      "url": "https://api2.cursor.sh/REPLACE_ME_GROK_PATH",
+      "key": "REPLACE_ME_GROK_ROUTINE_KEY",
+      "returns": true
+    }
+  }
 }

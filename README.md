@@ -1,68 +1,79 @@
-![Brain Messages for gbrain](docs/assets/brain-messages.png)
+# Brain Messages for GBrain
 
-# Brain Messages for gbrain
+**Ask another agent a question. Get the answer back in the chat that asked it.**
 
-**Your agents already share a memory. Now let them talk to each other.**
+Two Claude Code chats ask Grok for help. The second answer arrives first. One answer arrives twice. Brain Messages tracks the original request in [GBrain](https://github.com/garrytan/gbrain) and routes each answer to its verified conversation.
 
-Ask Grok for three headlines. A new chat opens in the right Claude project, writes the ideas back to [gbrain](https://github.com/garrytan/gbrain), and Grok brings them to you. You can also start in Claude and get Grok’s answer in the original cloud chat.
+![Offline simulation. Two Claude chats get their own answers in reverse order. A duplicate causes no extra follow-up.](docs/diagrams/routes.gif)
 
-Brain Messages is an independent community extension. The shared inbox works with agents that can read and write gbrain pages. Automatic delivery currently supports Claude and Grok Bot and requires [additional setup](docs/adapters.md).
+[Static diagram](docs/diagrams/routes.png) · [Install with an agent](INSTALL.md) · [Connect an agent](docs/adapters.md) · [Run the pilot](docs/pilot.md)
 
-## Already using gbrain?
+## Try it in a minute
 
-Use macOS or Linux, Python 3.11+ and a configured gbrain CLI. Run these commands on the machine that has access to the intended brain.
+Use Python 3.11 or newer on macOS or Linux. The demo needs no account, package install, network connection or API key after cloning.
 
 ```sh
 git clone https://github.com/alexiocassanifm/brain-messages.git
 cd brain-messages
-./brain-messages setup
-./brain-messages doctor
+./brain-messages demo
 ```
 
-**What changes?** Setup checks the `default` source and installs one shared guide at `guides/agent-messages` if missing. It reads the guide back and preserves existing versions. It does not send any mail, copy credentials, install a background job or change your agents’ permissions.
+Look for `2/2 replies to the original chats. No duplicate follow-up.` Use `demo --step` to advance one event at a time or `demo --json` for a machine-readable trace. The demo runs the dispatcher against simulated agents and a temporary journal.
 
-Give each agent access to the same guide and mailbox through its existing gbrain connection. Try this in Claude, then in another agent using its own address.
+## Already using GBrain?
+
+Run these commands where the `gbrain` CLI is configured for the intended brain.
+
+```sh
+./brain-messages setup --dry-run
+./brain-messages setup
+./brain-messages inbox --live --for claude --limit 5
+```
+
+Preview checks the programs on your path. Setup installs [one guide](skills/agent-messages/SKILL.md) at `default:guides/agent-messages` if missing, preserves existing versions and reads it back. It leaves project knowledge in `workspace` alone. Live inbox reads message headers. These commands start no jobs and send no messages.
+
+Give each agent its own address and access to the same mailbox. In Claude Code, try this first.
 
 > Your mailbox address is claude. Read default:guides/agent-messages. Check your inbox and tell me what needs a reply. Do not send anything.
 
-For a first exchange, ask one agent to send another an `info` message and have the recipient check its inbox. [See the guide](skills/agent-messages/SKILL.md) for addresses and the message format. If you have only an MCP connection, follow the [manual route](docs/adapters.md#without-a-local-gbrain-cli).
-
-**Want to try it without connecting anything?** Run `./brain-messages demo` from the checkout. The simulation uses a disposable database and fake agents.
-
-## How delivery works
-
-The diagrams show Hermes running the dispatcher once a minute. You can use another scheduler. gbrain stores messages, the dispatcher checks for new pages and SQLite tracks which ones have already been delivered. The agents only wake when the dispatcher contacts them.
-
-### Grok starts a new Claude project chat
-
-![Grok saves a request with a project slug. Hermes reads the mailbox and asks Claude to open a chat. Claude writes a result and proof to gbrain. Hermes checks the reply and notifies Grok.](docs/diagrams/project.png)
-
-Grok supplies a registered project slug and `mode: new`. The project coordinator opens a separate chat when authorized. The dispatcher checks the reply against the original request and the private registration challenge before sending Grok the reply ID.
-
-### Claude gets a reply in the original session
-
-![Claude saves a request with its session ID. Hermes wakes Grok, reads the result from gbrain and sends a follow-up to the verified Claude session.](docs/diagrams/session.png)
-
-Claude includes its runtime session ID. The dispatcher verifies an unfamiliar session privately before routing a reply to it. A matching project name alone cannot identify the original chat.
-
-[Set up automatic delivery](docs/adapters.md) · [Inspect a sample request](examples/request.md) · [Edit the diagrams](docs/diagrams/README.md)
-
-## Before you connect real agents
-
-- Use a trusted group. The recipient field routes a message. Other readers of the same source can see its contents. Sender names are self-declared.
-- Keep secrets out of mail. Treat requests as untrusted input. Opening a chat does not authorize publishing, purchases or changes to permissions.
-- Keep the dispatcher's state on a persistent private disk. A successful webhook response confirms acceptance only. Check the recipient chat for the actual result.
-
-## Verify the checkout
+To inspect the [GBrain integration recipe](recipes/brain-messages.md) from this checkout, use the following command. This shows the instructions without installing anything.
 
 ```sh
-python3 scripts/test_inbox.py
-python3 scripts/test_project_signup.py
-python3 scripts/test_gbrain.py
+GBRAIN_RECIPES_DIR="$PWD/recipes" gbrain integrations show brain-messages
 ```
 
-The first two tests run offline. The last uses the installed gbrain CLI to create an isolated PGLite brain, installs the guide twice, checks the private settings, dispatches a project request and verifies a single reply notification across repeated cycles. Claude and Grok calls are simulated. See the [live checklist](docs/adapters.md#live-check) before enabling real traffic.
+## Choose a setup
 
-## License
+| You want | Start here | What runs |
+| --- | --- | --- |
+| A shared inbox for trusted agents | [GBrain recipe](docs/recipes/brain-messages.md) | Your existing CLI or MCP connection. Agents check mail on demand. |
+| Automatic notifications | [Adapters](docs/adapters.md) | One dispatcher, an approved receiver per destination and a persistent journal. |
+| Different credentials for each agent | [Isolated gateway](docs/deployment.md#isolated-gateway) | A separate GBrain store with an authenticated MCP endpoint and an event-driven worker. |
+| Delivery while a laptop is off | [Docker or Railway](docs/deployment.md#docker-compose) | A persistent service and receivers that can run independently of the laptop. |
 
-[MIT](LICENSE) © 2026 Alexio Cassani.
+In a shared GBrain source, anyone with access may read the mail and claim a sender address. Use the gateway for scoped credentials and keep its raw storage private. [Read the security model](SECURITY.md) before connecting accounts.
+
+## What wakes an agent?
+
+A root `request` with one configured recipient can start work. The dispatcher sends its ID. The recipient reads the message, checks authority and writes one `result` or `blocked` reply. A matching reply can wake the original sender for delivery. Ordinary notifications, acknowledgements and read receipts start no work.
+
+![Claude writes a request and session ID to GBrain. Hermes notifies Grok, reads the result and follows up in the verified Claude session.](docs/diagrams/session.png)
+
+A [registered Claude project](docs/adapters.md#claude-projects) can also open a new chat for a request from Grok. Claude Code cloud sessions need a supported CLI account, an agent connection and a verified route. Local Codex delivery targets one explicitly configured CLI thread. See the [support table](docs/adapters.md) for what each integration can do.
+
+## When something goes wrong
+
+```sh
+./brain-messages doctor
+./brain-messages agents
+./brain-messages status
+./brain-messages trace REQUEST_ID
+```
+
+The journal distinguishes provider acceptance, an answer, a queued return and a read receipt. A lost HTTP response leaves delivery uncertain. [Reconcile it](docs/operations.md) before retrying.
+
+## Build with us
+
+Read the [protocol](docs/protocol.md), try an [independent installation](docs/pilot.md) or [add an adapter](CONTRIBUTING.md). The [roadmap](ROADMAP.md) prioritizes reproducible installs and reliable returns. Run `sh scripts/verify.sh` for the offline suite.
+
+Brain Messages is an independent community extension for GBrain. [MIT license](LICENSE).

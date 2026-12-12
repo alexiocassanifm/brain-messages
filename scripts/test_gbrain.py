@@ -75,7 +75,7 @@ Three example headlines.
             assert hook.call_args.args[:2] == (app.GROK, "demo-result")
             cloud.assert_called_once()
             assert db.execute("SELECT state FROM mail WHERE id='demo-request-001'").fetchone() == ("answered",)
-            assert db.execute("SELECT state, attempts FROM grok_returns").fetchall() == [("queued", 1)]
+            assert db.execute("SELECT state, attempts FROM hook_returns").fetchall() == [("queued", 1)]
     print("PASS: real gbrain, setup twice, private settings, baseline, project request, verified reply, no duplicate")
 
 

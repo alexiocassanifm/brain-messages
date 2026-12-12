@@ -6,7 +6,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import stat
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -35,7 +34,7 @@ def doctor():
     if not (app.ROOT / "mail.sqlite").is_file():
         raise RuntimeError("Delivery history missing. Run ./brain-messages init.")
     with sqlite3.connect((app.ROOT / "mail.sqlite").as_uri() + "?mode=ro", uri=True) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+        if db.execute("PRAGMA user_version").fetchone()[0] != app.journal.VERSION:
             raise RuntimeError("Delivery history is incomplete.")
         print("Delivery history initialized.")
     if not os.access(app.claude_path(), os.X_OK):
@@ -93,15 +92,16 @@ def main():
         ("init", "Record existing messages as history without delivery"),
         ("tick", "Process one delivery cycle, including outgoing notifications"),
     ):
-        sub.add_parser(name, help=summary)
-    cmd = parser.parse_args().cmd
+        child = sub.add_parser(name, help=summary)
+        if name == "demo":
+            view = child.add_mutually_exclusive_group()
+            view.add_argument("--json", action="store_true", help="Print machine-readable receipts")
+            view.add_argument("--step", action="store_true", help="Press Enter at each step")
+    args = parser.parse_args()
+    cmd = args.cmd
     if cmd == "demo":
-        test = Path(__file__).with_name("test_project_signup.py")
-        with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run([sys.executable, "-I", str(test)], cwd=tmp, capture_output=True)
-            if result.returncode or b"PASS:" not in result.stdout:
-                raise RuntimeError("Simulation failed. Run python3 scripts/test_project_signup.py for details.")
-        print("Offline simulation passed. One new Claude chat, one verified reply, one Grok notification.")
+        import demo
+        demo.show(step=args.step, as_json=args.json)
     elif cmd in ("tick", "init"):
         dispatch(cmd == "init")
     else:

@@ -11,7 +11,7 @@ import agent_dispatch as app
 with tempfile.TemporaryDirectory() as state, patch.object(app, "ROOT", Path(state)):
     (app.ROOT / "credentials.json").write_text("{}")
     with patch.object(app, "reader", return_value=None), patch.dict(
-        app.brain, message_slugs=lambda call: []
+        app.brain, message_rows=lambda call, since: []
     ), patch.object(sys, "argv", ["dispatcher", "--initialize"]):
         app.main()
         sys.argv.pop()

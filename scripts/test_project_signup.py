@@ -9,8 +9,8 @@ g["ROOT"] = root
 (root / "credentials.json").write_text("{}")
 g["reader"] = lambda cfg: None
 pages = {"old": {}}
-g["brain"]["message_slugs"] = lambda call: [
-    "agent-messages/" + k for k in reversed(pages)
+g["brain"]["message_rows"] = lambda call, since: [
+    {"slug": "agent-messages/" + k} for k in reversed(pages)
 ]
 g["brain"]["message_page"] = lambda call, slug: dict(
     frontmatter=pages[slug.split("/")[1]]
@@ -139,7 +139,7 @@ tick()
 msg("second", a, b, "result", **reply)
 tick()
 assert log[3:] == [(b, "returned")]
-assert db.execute("select state, attempts from grok_returns").fetchall() == [
+assert db.execute("select state, attempts from hook_returns").fetchall() == [
     ("queued", 1)
 ]
 msg("generic", b, a, "request")
@@ -163,13 +163,13 @@ try:
     tick()
 except TimeoutError:
     pass
-g["deliver_grok_returns"](db, {})
+g["deliver_hook_returns"](db, {})
 assert log.count("timeout") == 1
 assert db.execute(
-    "select state from grok_returns where request='timeout'"
+    "select state from hook_returns where request='timeout'"
 ).fetchone() == ("uncertain",)
 with db:
-    db.execute("update grok_returns set state='queued' where request='timeout'")
+    db.execute("update hook_returns set state='queued' where request='timeout'")
 assert db.execute(
     "select challenge from project_signups where request='first'"
 ).fetchone() == (None,)

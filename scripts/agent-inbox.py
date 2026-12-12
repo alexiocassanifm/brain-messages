@@ -71,23 +71,35 @@ def connect_mcp(authorization):
     return call
 
 
-def message_slugs(call):
+def message_rows(call, updated_after=None):
     seen = set()
     offset = 0
+    options = {"updated_after": updated_after} if updated_after else {}
     while True:
         rows = call("list_pages", source_id="default", tag="agent-message",
-                    sort="updated_desc", limit=50, offset=offset)
+                    sort="updated_desc", limit=50, offset=offset, **options)
+        if isinstance(rows, dict):
+            rows = rows.get("pages", rows.get("items"))
         if not isinstance(rows, list):
             raise ValueError("Unexpected list_pages result")
         if not rows:
             return
+        before = len(seen)
         offset += len(rows)
         for row in rows:
             slug = row["slug"]
-            if slug in seen or not slug.startswith("agent-messages/"):
+            if slug in seen:
                 continue
             seen.add(slug)
-            yield slug
+            if slug.startswith("agent-messages/"):
+                yield row
+        if before == len(seen):
+            raise RuntimeError("Mailbox pagination did not advance. Check offset support.")
+
+
+def message_slugs(call):
+    for row in message_rows(call):
+        yield row["slug"]
 
 
 def message_page(call, slug):

@@ -30,8 +30,9 @@ def call(name, **args):
     if name == "get_page":
         return run("get", args["slug"])
     if name == "list_pages":
+        extra = ["--updated-after", args["updated_after"]] if args.get("updated_after") else []
         return run("list", "--tag", args["tag"], "--limit", str(args["limit"]),
-                   "--offset", str(args["offset"]), "--sort", args["sort"])
+                   "--offset", str(args["offset"]), "--sort", args["sort"], *extra)
     raise ValueError("Unsupported operation")
 
 

@@ -5,6 +5,9 @@ import hashlib
 import hmac
 import json
 import journal
+import settings
+import adapters
+from adapters import CLAUDE, GROK, HOSTS, ID, notify
 import os
 from pathlib import Path
 import re
@@ -15,17 +18,13 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 ROOT = Path(os.environ.get("BRAIN_STATE_DIR", "~/.local/state/brain-messages")).expanduser().resolve()
 brain = runpy.run_path(str(Path(__file__).with_name("agent-inbox.py")))
 http = build_opener(brain["NoRedirect"])
-CLAUDE = "claude"
-GROK = "grok.chief-of-staff"
-HOSTS = {CLAUDE: "api.anthropic.com", GROK: "api2.cursor.sh"}
 SENDERS = {"codex", "chatgpt", "hermes", CLAUDE, GROK}
-ID = re.compile(r"[a-z0-9][a-z0-9-]{0,119}")
 CLOUD_ID = re.compile(r"(?:cse|session)_[A-Za-z0-9]{16,80}")
 
 
@@ -265,49 +264,70 @@ def confirm_enrollment(db, meta):
     return mid
 
 
-def queue_hook_return(db, meta, verified):
+def queue_hook_return(db, meta, config):
     parent = meta.get("in_reply_to")
-    if (meta.get("from") != CLAUDE or meta.get("to") != [GROK]
-            or meta.get("kind") not in ("result", "blocked")
-            or not isinstance(parent, str) or not ID.fullmatch(parent)
-            or meta["id"] == parent or meta.get("thread_id") != parent):
+    if meta["kind"] not in ("result", "blocked") or not parent:
         return
-    row = db.execute("""SELECT e.project FROM mail m LEFT JOIN enrollments e ON e.request=m.id
-        WHERE m.id=? AND m.sender=? AND m.target=? AND m.sent IS NOT NULL
-        AND m.state IN ('accepted','answered','uncertain')""", (parent, GROK, CLAUDE)).fetchone()
-    if not row or (row[0] and (verified != parent or meta.get("project", row[0]) != row[0])):
+    row = db.execute("""SELECT m.sender,o.session FROM mail m JOIN replies r ON r.parent=m.id
+        LEFT JOIN codex_origins o ON o.request=m.id WHERE m.id=? AND r.message_id=?
+        AND m.sent IS NOT NULL AND m.state='answered' AND r.receipt IS NULL""",
+        (parent, meta["id"])).fetchone()
+    if not row:
+        return
+    target, origin = row
+    hook = adapters.hooks(config).get(target)
+    if not hook or target == CLAUDE or not hook.get("returns", target == GROK):
+        return
+    if adapters.kind(target, hook) == "codex" and origin != hook["session"]:
+        journal.record(db, parent, "unverified-codex-origin")
         return
     db.execute("INSERT OR IGNORE INTO hook_returns(request,reply,target) VALUES (?,?,?)",
-               (parent, meta["id"], GROK))
+               (parent, meta["id"], target))
+
+
+def failure(error, attempts):
+    if isinstance(error, HTTPError):
+        if error.code == 429:
+            return ("pending" if attempts < 3 else "failed"), "http-429"
+        if 400 <= error.code < 500 and error.code not in (408, 409):
+            return "failed", f"http-{error.code}"
+        return "uncertain", f"http-{error.code}"
+    return "uncertain", type(error).__name__
 
 
 def deliver_hook_returns(db, config, *, webhook=None):
     now = int(time.time())
-    if db.execute("SELECT count(*) FROM hook_returns WHERE sent>?", (now-3600,)).fetchone()[0] >= 12:
-        return
-    row = db.execute("""SELECT request,reply FROM hook_returns
-        WHERE state='pending' AND due<=? ORDER BY rowid LIMIT 1""", (now,)).fetchone()
+    limit = journal.bounded(config, "hourly_limit", 12, 1, 10000)
+    row = db.execute("""SELECT h.request,h.reply,h.target,h.attempts FROM hook_returns h
+        JOIN replies r ON r.parent=h.request AND r.message_id=h.reply
+        WHERE h.state='pending' AND h.due<=? AND r.receipt IS NULL
+        AND (SELECT count(*) FROM hook_returns x WHERE x.target=h.target AND x.sent>?) < ?
+        ORDER BY h.rowid LIMIT 1""", (now, now - 3600, limit)).fetchone()
     if not row:
         return
-    parent, reply = row
-    # Persist the claim before sending. A timeout may already have reached Grok.
+    parent, reply, target, attempts = row
+    hook = adapters.hooks(config).get(target)
+    if not hook or not hook.get("returns", target == GROK):
+        raise RuntimeError("Return destination disabled. Check the original route.")
+    if adapters.kind(target, hook) == "codex" and db.execute(
+            "SELECT session FROM codex_origins WHERE request=?", (parent,)).fetchone() != (hook["session"],):
+        raise RuntimeError("Codex session changed. Reconcile this return with the operator.")
     with db:
         changed = db.execute("""UPDATE hook_returns SET state='uncertain',sent=?,attempts=attempts+1
             WHERE request=? AND state='pending'""", (now, parent))
+        journal.record(db, parent, "return-claimed")
     if not changed.rowcount:
         return
+    status, problem = "queued", None
     try:
-        (webhook or notify)(GROK, reply, config)
-    except HTTPError as error:
-        with db:
-            db.execute("""UPDATE hook_returns SET state=CASE WHEN ?=429 AND attempts<3
-                THEN 'pending' ELSE 'failed' END, due=? WHERE request=?""",
-                       (error.code, now+120, parent))
-        print("Grok return", reply, "HTTP", error.code, file=sys.stderr)
-    else:
-        with db:
-            db.execute("UPDATE hook_returns SET state='queued' WHERE request=?", (parent,))
-        print("Grok return queued", reply)
+        (webhook or notify)(target, reply, config)
+    except Exception as error:
+        status, problem = failure(error, attempts)
+    with db:
+        db.execute("""UPDATE hook_returns SET state=?,problem=?,due=? WHERE request=?""",
+                   (status, problem, now + 60 * 2 ** min(attempts, 5), parent))
+        journal.record(db, parent, "return-" + status)
+    print(target, "return", reply, status)
 
 
 def verify_new_origin(db, *, cloud=None):
@@ -361,37 +381,20 @@ def reader(config):
     return brain["connect_mcp"]("Bearer " + token)
 
 
-def notify(target, mid, config):
-    hook = config[target]
-    url = urlsplit(hook["url"])
-    if url.scheme != "https" or url.netloc != HOSTS[target] or url.fragment:
-        raise ValueError("Invalid webhook destination")
-    headers = {"Authorization": "Bearer " + hook["key"], "Content-Type": "application/json"}
-    payload = {"message_id": mid}
-    if target == CLAUDE:
-        headers.update({"anthropic-version": "2023-06-01",
-                        "anthropic-beta": "experimental-cc-routine-2026-04-01"})
-        payload = {"text": mid}
-    request = Request(hook["url"], data=json.dumps(payload).encode(), headers=headers)
-    with http.open(request, timeout=20) as response:
-        if response.status not in (200, 201, 202, 204):
-            raise RuntimeError("Unexpected webhook status")
-        if target == CLAUDE and response.status != 204:
-            try:
-                body = json.load(response)
-            except (ValueError, OSError):
-                return None
-            if isinstance(body, dict):
-                return body.get("claude_code_session_id")
-
-
-def route(meta):
+def route(meta, config=None):
+    destinations = adapters.hooks(config) if config is not None else HOSTS
+    senders = SENDERS | set(destinations)
+    if config is not None:
+        senders.update(config.get("agents", {}))
+    if (config is not None and adapters.cloud_enabled(config)
+            and meta.get("from") == GROK and (meta.get("mode") == "new" or "project" in meta)):
+        destinations = {*destinations, CLAUDE}
     recipients = meta.get("to")
     sender = meta.get("from")
     if (meta.get("kind") != "request" or not isinstance(recipients, list)
             or len(recipients) != 1 or not isinstance(recipients[0], str)
-            or recipients[0] not in HOSTS or not isinstance(sender, str)
-            or sender not in SENDERS or sender == recipients[0]
+            or recipients[0] not in destinations or not isinstance(sender, str)
+            or sender not in senders or sender == recipients[0]
             or meta.get("in_reply_to") or meta.get("thread_id") != meta["id"]):
         return None
     return recipients[0]
@@ -416,7 +419,7 @@ def sync(db, call, baseline, config, reconcile=False):
         try:
             page = brain["message_page"](call, slug)
             meta = page["frontmatter"]
-            target = route(meta)
+            target = route(meta, config)
             sender, kind, thread = meta["from"], meta["kind"], meta["thread_id"]
             to, parent = meta["to"], meta.get("in_reply_to")
             if (not isinstance(sender, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,95}", sender)
@@ -440,23 +443,29 @@ def sync(db, call, baseline, config, reconcile=False):
                     kind,thread,parent,",".join(to),int(time.time())))
         journal.record(db, mid, "indexed")
         verified = None
-        if meta.get("mode") == "register-project":
+        if not adapters.cloud_enabled(config):
+            pass
+        elif meta.get("mode") == "register-project":
             register_project(db, meta)
         elif meta.get("mode") == "confirm-project":
             confirm_project(db, meta)
         else:
             verified = confirm_enrollment(db, meta)
-            queue_hook_return(db, meta, verified)
         if sender == GROK and target == CLAUDE and ("project" in meta or meta.get("mode") == "new"):
             project = meta.get("project")
-            if (not isinstance(project, str) or meta.get("mode", "new") != "new"
+            if (not adapters.cloud_enabled(config) or not isinstance(project, str) or meta.get("mode", "new") != "new"
                     or not db.execute("SELECT 1 FROM project_routes WHERE project=?", (project,)).fetchone()):
                 db.execute("UPDATE mail SET state='failed' WHERE id=?", (mid,))
                 print("Unknown project route", mid, file=sys.stderr)
                 continue
             db.execute("INSERT INTO enrollments(request,project,challenge) VALUES (?,?,?)",
                        (mid, project, secrets.token_hex(16)))
-        if sender == CLAUDE and target == GROK:
+        if sender == "codex" and target:
+            hook = adapters.hooks(config).get("codex", {})
+            origin = meta.get("origin_session")
+            if hook.get("adapter") == "codex" and origin == hook["session"]:
+                db.execute("INSERT INTO codex_origins VALUES (?,?)", (mid, origin))
+        if sender == CLAUDE and target and adapters.cloud_enabled(config):
             bind_origin(db, mid, meta.get("origin_session"))
         reply = meta.get("in_reply_to")
         if (sender == CLAUDE and meta.get("to") == [GROK] and isinstance(reply, str)
@@ -468,10 +477,14 @@ def sync(db, call, baseline, config, reconcile=False):
             responses.append(meta)
     for meta in sorted(responses, key=lambda item: item["kind"] == "receipt"):
         journal.observe(db, meta)
+        queue_hook_return(db, meta, config)
 
 
 def dispatch(db, config, *, webhook=None, cloud=None):
-    for target in HOSTS:
+    targets = list(adapters.hooks(config))
+    if adapters.cloud_enabled(config) and CLAUDE not in targets:
+        targets.append(CLAUDE)
+    for target in targets:
         now = int(time.time())
         recent = db.execute("SELECT count(*) FROM mail WHERE target=? AND sent>?",
                             (target, now - 3600)).fetchone()[0]
@@ -484,46 +497,45 @@ def dispatch(db, config, *, webhook=None, cloud=None):
         mid, attempts = row
         project = db.execute("SELECT project,challenge FROM enrollments WHERE request=? AND project IS NOT NULL",
                              (mid,)).fetchone()
+        if project and not adapters.cloud_enabled(config):
+            raise RuntimeError("Cloud project delivery disabled")
         # Commit the claim before POST. A crash or a lost HTTP response needs reconciliation.
         with db:
             db.execute("UPDATE mail SET state='uncertain',sent=?,attempts=attempts+1 WHERE id=?",
                        (now, mid))
             if project:
                 db.execute("UPDATE enrollments SET sent=? WHERE request=?", (now, mid))
-        status = "accepted"
+        status, problem = "accepted", None
         session = None
         try:
             if project:
                 open_project_thread(db, mid, *project, cloud=cloud)
             else:
                 session = (webhook or notify)(target, mid, config)
-        except HTTPError as error:
-            status = "pending" if error.code == 429 and attempts < 3 else "failed"
-            print(target, mid, "HTTP", error.code, file=sys.stderr)
         except Exception as error:
-            status = "uncertain"
-            print(target, mid, type(error).__name__, file=sys.stderr)
+            status, problem = failure(error, attempts)
+            print(target, mid, problem, file=sys.stderr)
         with db:
             if target == CLAUDE and isinstance(session, str) and CLOUD_ID.fullmatch(session):
                 remember_session(db, session)
-            db.execute("UPDATE mail SET state=?,due=? WHERE id=?",
-                       (status, now + 60 * 2 ** attempts, mid))
+            db.execute("UPDATE mail SET state=?,due=?,problem=? WHERE id=?",
+                       (status, now + 60 * 2 ** min(attempts, 5), problem, mid))
             journal.record(db, mid, status)
         print(target, mid, status)
 
 
-def main(argv=None, *, root=None, mailbox=None, webhook=None, cloud=None):
+def main(argv=None, *, root=None, mailbox=None, webhook=None, cloud=None, configuration=None):
     """Run a single cycle. Tests and the offline demo can supply isolated transports."""
     args = sys.argv[1:] if argv is None else argv
     root = root or ROOT
     os.umask(0o077)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    settings.private(root, create=True)
     with (root / "tick.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        config = json.loads((root / "credentials.json").read_text())
+        config = settings.load(root) if configuration is None else settings.validate(configuration)
         path = root / "mail.sqlite"
         baseline = args == ["--initialize"]
         if not baseline and not path.exists():
@@ -565,19 +577,20 @@ def run(db, config, args, baseline, mailbox=None, webhook=None, cloud=None):
     for _ in range(journal.bounded(config, "batch_size", 1, 1, 100)):
         dispatch(db, config, webhook=webhook, cloud=cloud)
         deliver_hook_returns(db, config, webhook=webhook)
-        verify_new_origin(db, cloud=cloud)
-        deliver_returns(db, call, cloud=cloud)
-        notify_project(db, cloud=cloud)
-        verify_project(db, cloud=cloud)
+        if adapters.cloud_enabled(config):
+            verify_new_origin(db, cloud=cloud)
+            deliver_returns(db, call, cloud=cloud)
+            notify_project(db, cloud=cloud)
+            verify_project(db, cloud=cloud)
     if db.execute("SELECT 1 FROM hook_returns WHERE state IN ('uncertain','failed')").fetchone():
-        sys.exit("Check Grok reply delivery")
+        raise RuntimeError("Check webhook reply delivery")
     if db.execute("SELECT 1 FROM cloud_returns WHERE state='uncertain'").fetchone():
-        sys.exit("Check uncertain Claude cloud delivery")
+        raise RuntimeError("Check uncertain Claude cloud delivery")
     issues = db.execute("""SELECT id,state FROM mail WHERE state IN ('failed','uncertain')
                            OR (state='accepted' AND sent<?)""", (time.time() - 1800,)).fetchall()
     if issues:
         print("Check delivery", issues[:10], file=sys.stderr)
-        sys.exit(1)
+        raise RuntimeError("Check outstanding deliveries with status")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ def prepare(db, baseline):
             raise RuntimeError("Mailbox already initialized")
     elif old not in (1, VERSION):
         raise RuntimeError("Incomplete or unsupported delivery journal")
+    db.execute("CREATE TABLE IF NOT EXISTS codex_origins(request TEXT PRIMARY KEY, session TEXT NOT NULL)")
     if old == VERSION:
         return
     db.execute("""CREATE TABLE IF NOT EXISTS cloud_returns(

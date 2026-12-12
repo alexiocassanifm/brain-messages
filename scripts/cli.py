@@ -11,6 +11,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import agent_dispatch as app
+import operations
+import settings
 import local_brain as local
 
 
@@ -76,8 +78,7 @@ def configure():
 
 
 def dispatch(init=False):
-    sys.argv = ["agent_dispatch.py"] + (["--initialize"] if init else [])
-    app.main()
+    app.main(["--initialize"] if init else [])
 
 
 def main():
@@ -91,8 +92,25 @@ def main():
         ("configure", "Connect both agent webhooks and initialize delivery history"),
         ("init", "Record existing messages as history without delivery"),
         ("tick", "Process one delivery cycle, including outgoing notifications"),
+        ("status", "Show journal counts and deliveries needing review"),
+        ("agents", "List configured adapters and registered project slugs"),
+        ("inbox", "List indexed message headers for an address"),
+        ("trace", "Trace a request or its reply without printing its content"),
+        ("retry", "Requeue a failed or uncertain send after reconciliation"),
     ):
         child = sub.add_parser(name, help=summary)
+        if name in ("status", "agents", "inbox", "trace", "retry"):
+            child.add_argument("--json", action="store_true")
+        if name in ("trace", "retry"):
+            child.add_argument("id", help="Message ID")
+        if name == "retry":
+            child.add_argument("--confirm-not-delivered", action="store_true",
+                               help="I checked delivery at the provider and in the recipient chat")
+        if name == "inbox":
+            child.add_argument("--for", dest="address", default="codex")
+            child.add_argument("--limit", type=int, default=25)
+        if name == "tick":
+            child.add_argument("--reconcile", action="store_true", help="Scan all pages for missed IDs")
         if name == "demo":
             view = child.add_mutually_exclusive_group()
             view.add_argument("--json", action="store_true", help="Print machine-readable receipts")
@@ -102,6 +120,21 @@ def main():
     if cmd == "demo":
         import demo
         demo.show(step=args.step, as_json=args.json)
+    elif cmd == "agents":
+        operations.display(operations.agents(app.ROOT), args.json)
+    elif cmd == "retry":
+        operations.display(operations.retry(app.ROOT, args.id, args.confirm_not_delivered), args.json)
+    elif cmd in ("status", "trace", "inbox"):
+        with operations.database(app.ROOT) as db:
+            if cmd == "status":
+                data = operations.status(db)
+            elif cmd == "trace":
+                data = operations.trace(db, args.id)
+            else:
+                data = operations.inbox(db, args.address, args.limit)
+        operations.display(data, args.json)
+    elif cmd == "tick" and args.reconcile:
+        app.main(["--reconcile"])
     elif cmd in ("tick", "init"):
         dispatch(cmd == "init")
     else:

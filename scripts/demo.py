@@ -43,16 +43,16 @@ class Mailbox:
 
 def simulate(root):
     mail = Mailbox()
-    root.joinpath("credentials.json").write_text(json.dumps({
-        "reader": "cli", app.GROK: {"url": "https://api2.cursor.sh/demo", "key": "demo"}
-    }))
+    config = {
+        "reader": "cli", "cloud": True, app.GROK: {"url": "https://api2.cursor.sh/demo", "key": "demo"}
+    }
     sessions = {"session_" + label * 24: label.upper() for label in "ab"}
     notifications, returns, verified, steps = [], [], set(), []
 
     def tick(*args):
         # Reopen the private journal for every cycle just like a scheduler does.
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            app.main(list(args), root=root, mailbox=mail, webhook=webhook, cloud=cloud)
+            app.main(list(args), root=root, mailbox=mail, webhook=webhook, cloud=cloud, configuration=config)
 
     def webhook(target, mid, config):
         if target != app.GROK:

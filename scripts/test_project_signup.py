@@ -1,4 +1,4 @@
-import runpy, sqlite3, tempfile, pathlib, sys, hashlib
+import json, runpy, sqlite3, tempfile, pathlib, sys, hashlib
 
 g = runpy.run_path(str(pathlib.Path(__file__).with_name("agent_dispatch.py")))[
     "main"
@@ -6,7 +6,11 @@ g = runpy.run_path(str(pathlib.Path(__file__).with_name("agent_dispatch.py")))[
 tmp = tempfile.TemporaryDirectory()
 root = pathlib.Path(tmp.name)
 g["ROOT"] = root
-(root / "credentials.json").write_text("{}")
+(root / "credentials.json").write_text(json.dumps({
+    "reader": "cli", "claude": {"url": "https://api.anthropic.com/incoming", "key": "fixture"},
+    "grok.chief-of-staff": {"url": "https://api2.cursor.sh/incoming", "key": "fixture"}
+}))
+(root / "credentials.json").chmod(0o600)
 g["reader"] = lambda cfg: None
 pages = {"old": {}}
 g["brain"]["message_rows"] = lambda call, since: [
@@ -161,8 +165,8 @@ def lost(*args):
 g["notify"] = lost
 try:
     tick()
-except TimeoutError:
-    pass
+except RuntimeError as error:
+    assert "Check webhook reply delivery" in str(error)
 g["deliver_hook_returns"](db, {})
 assert log.count("timeout") == 1
 assert db.execute(

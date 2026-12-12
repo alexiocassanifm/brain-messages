@@ -1,0 +1,17 @@
+services:
+  mailbox:
+    build: .
+    ports:
+      - "127.0.0.1:${BRAIN_PORT:-8080}:8080"
+    volumes:
+      - mailbox-data:/data
+    environment:
+      - BRAIN_CONFIG_JSON
+      - BRAIN_GATEWAY_AGENTS
+    restart: unless-stopped
+    stop_grace_period: 210s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  mailbox-data:

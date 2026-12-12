@@ -374,11 +374,18 @@ def reader(config):
     if config.get("reader") == "cli":
         from local_brain import call
         return call
-    params = urlencode(dict(config["oauth"], grant_type="client_credentials", scope="read"))
-    endpoint = brain["endpoint"]().removesuffix("/mcp") + "/token"
-    with http.open(Request(endpoint, data=params.encode()), timeout=15) as response:
-        token = json.load(response)["access_token"]
-    return brain["connect_mcp"]("Bearer " + token)
+    if config.get("reader") == "gateway":
+        raise RuntimeError("The gateway requires a scoped mailbox")
+    url = brain["endpoint"](config.get("mcp_url"))
+    token = config.get("read_token") or os.environ.get("BRAIN_READ_TOKEN")
+    if "oauth" in config:
+        params = urlencode(dict(config["oauth"], grant_type="client_credentials", scope="read"))
+        endpoint = url.removesuffix("/mcp") + "/token"
+        with http.open(Request(endpoint, data=params.encode()), timeout=15) as response:
+            token = json.load(response)["access_token"]
+    if not token:
+        raise ValueError("Configure read-only MCP authentication")
+    return brain["connect_mcp"]("Bearer " + token, url)
 
 
 def route(meta, config=None):
@@ -536,6 +543,9 @@ def main(argv=None, *, root=None, mailbox=None, webhook=None, cloud=None, config
         except BlockingIOError:
             return
         config = settings.load(root) if configuration is None else settings.validate(configuration)
+        if config.get("reader") == "gateway" and mailbox is None:
+            from gateway import Mailbox
+            mailbox = Mailbox(root, config).reader
         path = root / "mail.sqlite"
         baseline = args == ["--initialize"]
         if not baseline and not path.exists():

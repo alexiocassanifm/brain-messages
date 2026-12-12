@@ -1,16 +1,47 @@
 """Use the operator's installed gbrain CLI without copying its credentials."""
 import json
+import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
 GUIDE = "guides/agent-messages"
 SKILL = Path(__file__).resolve().parents[1] / "skills/agent-messages/SKILL.md"
 
 
-def run(*args, content=None, missing_ok=False):
+def isolated_environment(root):
+    home = str(root / "gbrain")
+    return dict(PATH=os.environ["PATH"], HOME=home, GBRAIN_HOME=home, GBRAIN_SOURCE="default",
+                GBRAIN_NO_BANNER="1", GBRAIN_SKIP_STARTUP_HOOKS="1", LANG="en_US.UTF-8")
+
+
+def isolated(root):
+    return partial(run, environment=isolated_environment(root))
+
+
+def initialize(root):
+    """The hosted service owns its PGLite store and never inherits an external database."""
+    env = isolated_environment(root)
+    home = Path(env["HOME"])
+    if home.is_symlink():
+        raise RuntimeError("The gateway needs a private GBrain directory")
+    home.mkdir(mode=0o700, exist_ok=True)
+    if not (home / ".gbrain/config.json").is_file():
+        if (root / "gateway.sqlite").exists() or (root / "mail.sqlite").exists():
+            raise RuntimeError("Missing GBrain store for an existing journal. Restore the complete volume.")
+        init = subprocess.run(["gbrain", "init", "--pglite", "--db-only", "--non-interactive", "--json"],
+                              cwd=home, env=env, capture_output=True, timeout=180)
+        if init.returncode or not (home / ".gbrain/config.json").is_file():
+            raise RuntimeError("Could not initialize an isolated PGLite brain")
+    setup(isolated(root))
+
+
+def run(*args, content=None, missing_ok=False, environment=None):
     try:
         p = subprocess.run(["gbrain", *args, "--source", "default", "--json"],
-                           input=content, capture_output=True, text=True, timeout=90)
+                           input=content, capture_output=True, text=True, timeout=90,
+                           cwd=environment["HOME"] if environment else None,
+                           env=environment or {k: v for k, v in os.environ.items() if not k.startswith("BRAIN_")})
     except FileNotFoundError:
         raise RuntimeError("Install gbrain and make it available on PATH.") from None
     try:
@@ -36,24 +67,25 @@ def call(name, **args):
     raise ValueError("Unsupported operation")
 
 
-def read_guide():
-    page = run("get", GUIDE, "--include-deleted", missing_ok=True)
+def read_guide(execute=run):
+    page = execute("get", GUIDE, "--include-deleted", missing_ok=True)
     if page is not None and (page.get("source_id") != "default" or page.get("slug") != GUIDE
                              or page.get("deleted_at") or not page.get("compiled_truth")):
         raise RuntimeError("Guide is deleted, empty or in another source. Inspect it before setup.")
     return page
 
 
-def setup():
-    call("list_pages", source_id="default", tag="agent-message", limit=1, offset=0, sort="updated_desc")
+def setup(execute=run):
+    execute("list", "--tag", "agent-message", "--limit", "1", "--offset", "0", "--sort", "updated_desc")
     body = SKILL.read_text().split("---\n", 2)[2].strip()
-    if read_guide() is None:
-        run("put", GUIDE, content="---\ntype: guide\ntitle: Brain Messages\ntags: [agent-protocol]\n---\n\n" + body + "\n")
-        page = read_guide()
+    if read_guide(execute) is None:
+        execute("put", GUIDE, content="---\ntype: guide\ntitle: Brain Messages\ntags: [agent-protocol]\n---\n\n" + body + "\n")
+        page = read_guide(execute)
         if not page or page["compiled_truth"].strip() != body:
             raise RuntimeError("Guide read-back differed. Inspect default:guides/agent-messages.")
         print("Installed and verified default:guides/agent-messages.")
     else:
         print("Existing guide kept. Review it against skills/agent-messages/SKILL.md before using it.")
     print("Ask each agent: Read default:guides/agent-messages and check my inbox without sending anything.")
-    print("Optional automatic delivery: ./brain-messages configure")
+    if execute is run:
+        print("Optional automatic delivery: ./brain-messages configure")

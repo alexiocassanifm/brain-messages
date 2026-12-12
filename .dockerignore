@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!brain-messages
+!LICENSE
+!scripts/
+!scripts/*.py
+scripts/test_*.py
+scripts/smoke_*.py
+!skills/
+!skills/agent-messages/
+!skills/agent-messages/SKILL.md
+!deploy/
+!deploy/entrypoint.sh

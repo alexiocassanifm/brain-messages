@@ -1,80 +1,107 @@
 """Command line entry point for Brain Messages."""
 import argparse
 import getpass
-import json
 import os
 import sqlite3
 import subprocess
 import sys
-import stat
-from pathlib import Path
-from urllib.parse import urlsplit
+import shutil
 
 import agent_dispatch as app
 import operations
+import adapters
 import settings
 import local_brain as local
 
 
+def discover():
+    for binary in ("gbrain", "claude", "codex", "hermes", "openclaw"):
+        state = "available" if shutil.which(binary) else "not found"
+        print(f"{binary:<12}  {state}")
+    print("Presence on PATH does not grant access or verify authentication.")
+
+
 def doctor():
-    if not local.read_guide():
-        raise RuntimeError("Guide missing. Run ./brain-messages setup.")
-    print("Guide readable. Tagged messages:", sum(1 for _ in app.brain["message_slugs"](local.call)))
-    if not (app.ROOT / "credentials.json").exists():
+    root = app.ROOT
+    config = settings.load(root) if settings.configured(root) else None
+    if config and config.get("reader") == "gateway":
+        import gateway
+        if not (root / "gateway.sqlite").is_file():
+            raise RuntimeError("Run setup --gateway first.")
+        call = gateway.Mailbox(root, config).reader
+    elif config:
+        call = app.reader(config)
+    else:
+        call = local.call
+    if call is local.call:
+        guide = local.read_guide()
+    else:
+        guide = call("get_page", source_id="default", slug=local.GUIDE)
+    if not guide or guide.get("source_id") != "default" or guide.get("slug") != local.GUIDE:
+        raise RuntimeError("Guide missing or wrong source. Check the default source and setup.")
+    rows = call("list_pages", source_id="default", tag="agent-message", sort="updated_desc", limit=1, offset=0)
+    if not isinstance(rows, (list, dict)):
+        raise RuntimeError("Mailbox listing failed.")
+    print("Guide readable. Mailbox listing accessible.")
+    if not config:
         print("Mailbox only. Automatic delivery is optional.")
         return
-    path = app.ROOT / "credentials.json"
-    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode) or path.stat().st_mode & 0o077:
-        raise RuntimeError("Use a private regular credentials.json file with permissions 0600.")
-    config = json.loads(path.read_text())
-    if config.get("reader") != "cli":
-        raise RuntimeError("Remote configuration. Check the MCP reader as described in docs/adapters.md.")
-    for target, host in app.HOSTS.items():
-        hook = config[target]
-        validate(hook["url"], hook["key"], host)
-    print("Webhook settings present. No webhook called.")
-    if not (app.ROOT / "mail.sqlite").is_file():
-        raise RuntimeError("Delivery history missing. Run ./brain-messages init.")
-    with sqlite3.connect((app.ROOT / "mail.sqlite").as_uri() + "?mode=ro", uri=True) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != app.journal.VERSION:
-            raise RuntimeError("Delivery history is incomplete.")
+    print(f"Configured adapters: {len(adapters.hooks(config))}. No webhook called.")
+    with operations.database(root) as db:
         print("Delivery history initialized.")
-    if not os.access(app.claude_path(), os.X_OK):
+        if operations.status(db)["attention"]:
+            raise RuntimeError("Delivery needs attention. Inspect status and trace.")
+    if adapters.cloud_enabled(config) and not os.access(app.claude_path(), os.X_OK):
         print("Optional Claude cloud CLI missing. See docs/adapters.md for project chats.")
 
 
-def validate(url, key, host):
-    parsed = urlsplit(url)
-    if (parsed.scheme != "https" or parsed.netloc != host or parsed.fragment or
-            not parsed.path.strip("/") or not key or "REPLACE_ME" in url + key
-            or any(c.isspace() for c in url + key)):
-        raise ValueError(f"Expected a webhook URL on https://{host} and a nonempty key.")
+def setup(args):
+    discover()
+    if args.dry_run:
+        profile = "isolated gateway" if args.gateway else "existing GBrain CLI, default source"
+        print(f"Preview: {profile}. No guide, settings or provider calls.")
+        return
+    root = app.ROOT
+    if args.gateway:
+        if not settings.configured(root):
+            settings.provision(root, "claude,grok.chief-of-staff")
+        if settings.load(root).get("reader") != "gateway":
+            raise ValueError("Choose a new BRAIN_STATE_DIR for this gateway")
+        local.initialize(root)
+        if not (root / "mail.sqlite").is_file():
+            dispatch(True)
+        doctor()
+        print("Start the private endpoint with ./brain-messages serve")
+    else:
+        if settings.configured(root) and settings.load(root).get("reader") != "cli":
+            raise ValueError("A different reader is configured. Check agents before setup.")
+        local.setup()
+        if args.connect:
+            configure()
+        doctor()
 
 
-def configure():
+def configure(only=None):
+    if settings.configured(app.ROOT):
+        raise RuntimeError("Settings already exist. Edit them privately. Use init to resume.")
     if not local.read_guide():
         raise RuntimeError("Run ./brain-messages setup first.")
-    path = app.ROOT / "credentials.json"
-    if path.exists():
-        raise RuntimeError(f"Settings already exist at {path}. Edit them privately. Use init to resume.")
     if not sys.stdin.isatty():
         raise RuntimeError("Use an interactive terminal for hidden credential entry.")
-    config = {"reader": "cli"}
+    config = {"reader": "cli", "cloud": only is None}
     print("Use webhooks from your own routines. Input is hidden. No webhook will be sent.")
     for target, host in app.HOSTS.items():
+        if only and target != only:
+            continue
         url = getpass.getpass(f"{target} URL ({host}): ").strip()
         key = getpass.getpass(f"{target} bearer key (without Bearer): ").strip()
-        validate(url, key, host)
+        adapters.validate_hook(target, {"url": url, "key": key})
         config[target] = {"url": url, "key": key}
-    app.ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if app.ROOT.stat().st_mode & 0o077:
-        raise RuntimeError("Choose a private BRAIN_STATE_DIR with permissions 0700.")
-    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
-        json.dump(config, f)
+    settings.write(app.ROOT, config)
     print("Saved private settings. Recording existing messages as history.")
     if not (app.ROOT / "mail.sqlite").exists():
         dispatch(True)
-    print("Run ./brain-messages doctor before scheduling ./brain-messages tick.")
+    print("Run ./brain-messages doctor before starting ./brain-messages serve.")
 
 
 def dispatch(init=False):
@@ -89,7 +116,9 @@ def main():
         ("setup", "Install the shared guide if missing and verify access"),
         ("doctor", "Check the local mailbox without contacting agents"),
         ("demo", "Run a simulated round trip offline"),
-        ("configure", "Connect both agent webhooks and initialize delivery history"),
+        ("configure", "Configure webhook delivery and initialize history"),
+        ("keys", "Create private keys for a fresh gateway"),
+        ("serve", "Run one continuous dispatcher with health and wake endpoints"),
         ("init", "Record existing messages as history without delivery"),
         ("tick", "Process one delivery cycle, including outgoing notifications"),
         ("status", "Show journal counts and deliveries needing review"),
@@ -99,6 +128,19 @@ def main():
         ("retry", "Requeue a failed or uncertain send after reconciliation"),
     ):
         child = sub.add_parser(name, help=summary)
+        if name == "setup":
+            child.add_argument("--dry-run", action="store_true", help="Discover binaries without writes or calls")
+            setup_mode = child.add_mutually_exclusive_group()
+            setup_mode.add_argument("--gateway", action="store_true", help="Use a new private PGLite store")
+            setup_mode.add_argument("--connect", action="store_true", help="Open the private webhook wizard")
+        if name == "keys":
+            child.add_argument("--agents", default="claude,grok.chief-of-staff", help="Comma-separated addresses")
+        if name == "configure":
+            child.add_argument("--only", choices=tuple(app.HOSTS), help="Configure just this webhook")
+        if name == "serve":
+            child.add_argument("--bootstrap", action="store_true", help="Prepare an isolated hosted profile")
+            child.add_argument("--bind", default="127.0.0.1", help="Bind locally unless behind a private proxy")
+            child.add_argument("--port", type=int, default=os.environ.get("PORT", "8080"))
         if name in ("status", "agents", "inbox", "trace", "retry"):
             child.add_argument("--json", action="store_true")
         if name in ("trace", "retry"):
@@ -120,6 +162,17 @@ def main():
     if cmd == "demo":
         import demo
         demo.show(step=args.step, as_json=args.json)
+    elif cmd == "setup":
+        setup(args)
+    elif cmd == "keys":
+        settings.provision(app.ROOT, args.agents)
+    elif cmd == "configure":
+        configure(args.only)
+    elif cmd == "serve":
+        import service
+        if args.bootstrap:
+            service.bootstrap(app.ROOT)
+        service.serve(app.ROOT, args.bind, args.port)
     elif cmd == "agents":
         operations.display(operations.agents(app.ROOT), args.json)
     elif cmd == "retry":
@@ -138,7 +191,7 @@ def main():
     elif cmd in ("tick", "init"):
         dispatch(cmd == "init")
     else:
-        {"setup": local.setup, "doctor": doctor, "configure": configure}[cmd]()
+        doctor()
 
 
 if __name__ == "__main__":

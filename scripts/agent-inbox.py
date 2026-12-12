@@ -5,8 +5,8 @@ import urllib.request
 from urllib.parse import urlsplit
 
 
-def endpoint():
-    url = os.environ["BRAIN_MCP_URL"]
+def endpoint(url=None):
+    url = url if url is not None else os.environ.get("BRAIN_MCP_URL", "")
     parts = urlsplit(url)
     if (parts.scheme != "https" or not parts.hostname or parts.username is not None
             or parts.query or parts.fragment or not parts.path.endswith("/mcp")):
@@ -23,7 +23,7 @@ def connect():
     return connect_mcp("Bearer " + os.environ["BRAIN_READ_TOKEN"])
 
 
-def connect_mcp(authorization):
+def connect_mcp(authorization, url=None):
     headers = {
         "Authorization": authorization,
         "Content-Type": "application/json",
@@ -38,7 +38,7 @@ def connect_mcp(authorization):
         body = dict(jsonrpc="2.0", method=method, params=params)
         if not notify:
             body["id"] = sequence
-        request = urllib.request.Request(endpoint(), json.dumps(body).encode(), headers)
+        request = urllib.request.Request(endpoint(url), json.dumps(body).encode(), headers)
         with opener.open(request, timeout=20) as response:
             session = response.headers.get("Mcp-Session-Id")
             if session:
@@ -65,7 +65,7 @@ def connect_mcp(authorization):
             raise RuntimeError(f"gbrain {name} failed")
         value = json.loads(result["content"][0]["text"])
         if isinstance(value, dict) and "error" in value:
-            raise RuntimeError(f"gbrain {name}: {value['error']}")
+            raise RuntimeError(f"gbrain {name} reported an error")
         return value
 
     return call

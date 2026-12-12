@@ -1,0 +1,52 @@
+name: Check Brain Messages
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Offline / ${{ matrix.os }} / Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.14"}
+          - {os: macos-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sh scripts/verify.sh
+  gateway:
+    name: GBrain and Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker compose config --quiet
+      - run: docker build --tag brain-messages:ci .
+      - name: Run isolated PGLite tests with no provider access
+        run: |
+          for test in test_gbrain smoke_gateway; do
+            docker run --rm --network none \
+              --mount "type=bind,src=$PWD,dst=/checkout,readonly" \
+              --entrypoint python3 brain-messages:ci "/checkout/scripts/$test.py"
+          done
+      - run: sh deploy/smoke.sh brain-messages:ci

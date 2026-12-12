@@ -2,6 +2,8 @@
 from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
 import json
+import os
+import subprocess
 from pathlib import Path
 import sqlite3
 import sys
@@ -25,6 +27,20 @@ class Case(unittest.TestCase):
                        app.GROK: {"url": "https://api2.cursor.sh/incoming", "key": "fixture"},
                        app.CLAUDE: {"url": "https://api.anthropic.com/incoming", "key": "fixture"}}
         self.save()
+
+    def command(self, *args, ok=True, env=None):
+        opts = dict(HOME=str(self.root), BRAIN_STATE_DIR=str(self.root), PATH=os.environ["PATH"],
+                    PYTHONDONTWRITEBYTECODE="1")
+        opts.update(env or {})
+        res = subprocess.run([BASE / "brain-messages", *args], env=opts, cwd=self.root, text=True,
+                             capture_output=True, timeout=15)
+        self.assertNotIn("fixture", res.stdout + res.stderr)
+        self.assertNotIn("session_", res.stdout + res.stderr)
+        if ok:
+            self.assertEqual(res.returncode, 0, res.stderr)
+        else:
+            self.assertNotEqual(res.returncode, 0)
+        return res.stdout if ok else res.stderr
 
     def save(self):
         f = self.root / "credentials.json"

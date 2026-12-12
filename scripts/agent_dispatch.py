@@ -21,7 +21,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
-ROOT = Path(os.environ.get("BRAIN_STATE_DIR", "~/.local/state/brain-messages")).expanduser().resolve()
+ROOT = Path(os.environ.get("BRAIN_STATE_DIR", "~/.local/state/brain-messages")).expanduser().absolute()
 brain = runpy.run_path(str(Path(__file__).with_name("agent-inbox.py")))
 http = build_opener(brain["NoRedirect"])
 SENDERS = {"codex", "chatgpt", "hermes", CLAUDE, GROK}
@@ -229,7 +229,8 @@ def notify_project(db, *, cloud=None):
                    + " Report routing and memory status separately to the owner. Do not send further mail.")
 
 
-def confirm_enrollment(db, meta):
+def verified_enrollment(db, meta):
+    """Check a proof without reserving the answer or trusting the session."""
     mid = meta.get("registration_for")
     origin = meta.get("origin_session")
     proof = meta.get("registration_proof")
@@ -257,6 +258,14 @@ def confirm_enrollment(db, meta):
     digest = hashlib.sha256(f"{challenge}:{origin}".encode()).hexdigest()
     if not hmac.compare_digest(digest, proof):
         return
+    return mid, origin, expected
+
+
+def confirm_enrollment(db, meta):
+    verified = verified_enrollment(db, meta)
+    if not verified:
+        return
+    mid, origin, expected = verified
     remember_session(db, origin)
     db.execute("UPDATE enrollments SET registered=?,challenge=NULL WHERE request=?", (origin, mid))
     if expected:
@@ -413,6 +422,7 @@ def sync(db, call, baseline, config, reconcile=False):
     backfill = db.execute("""SELECT 1 FROM replies r JOIN cloud_returns c ON c.request=r.parent
                           WHERE r.message_id IS NULL AND c.state='waiting' LIMIT 1""").fetchone()
     responses = []
+    proven = set()
     for slug in slugs:
         mid = slug.removeprefix("agent-messages/")
         if not ID.fullmatch(mid):
@@ -474,15 +484,19 @@ def sync(db, call, baseline, config, reconcile=False):
                 db.execute("INSERT INTO codex_origins VALUES (?,?)", (mid, origin))
         if sender == CLAUDE and target and adapters.cloud_enabled(config):
             bind_origin(db, mid, meta.get("origin_session"))
-        reply = meta.get("in_reply_to")
-        if (sender == CLAUDE and meta.get("to") == [GROK] and isinstance(reply, str)
-                and verified != reply and db.execute(
-                    "SELECT 1 FROM enrollments WHERE request=? AND project IS NOT NULL",
-                    (reply,)).fetchone()):
-            continue
+        if verified:
+            proven.add((mid, verified))
         if kind in ("ack", "result", "blocked", "receipt"):
             responses.append(meta)
     for meta in sorted(responses, key=lambda item: item["kind"] == "receipt"):
+        # A newest-first reader can still return timestamp ties in either order.
+        # Evaluate project proof requirements after discovering every parent in this batch.
+        reply = meta.get("in_reply_to")
+        if (meta["from"] == CLAUDE and meta["to"] == [GROK] and reply
+                and (meta["id"], reply) not in proven and db.execute(
+                    "SELECT 1 FROM enrollments WHERE request=? AND project IS NOT NULL",
+                    (reply,)).fetchone()):
+            continue
         journal.observe(db, meta)
         queue_hook_return(db, meta, config)
 
@@ -545,6 +559,8 @@ def main(argv=None, *, root=None, mailbox=None, webhook=None, cloud=None, config
         config = settings.load(root) if configuration is None else settings.validate(configuration)
         if config.get("reader") == "gateway" and mailbox is None:
             from gateway import Mailbox
+            import local_brain
+            local_brain.require_store(root)
             mailbox = Mailbox(root, config).reader
         path = root / "mail.sqlite"
         baseline = args == ["--initialize"]
@@ -560,6 +576,17 @@ def main(argv=None, *, root=None, mailbox=None, webhook=None, cloud=None, config
 def run(db, config, args, baseline, mailbox=None, webhook=None, cloud=None):
     db.execute("BEGIN IMMEDIATE")
     journal.prepare(db, baseline)
+    profile = config.get("reader", "mcp")
+    if profile == "mcp":
+        identity = config.get("mcp_url", os.environ.get("BRAIN_MCP_URL", ""))
+    elif profile == "cli":
+        identity = os.environ.get("GBRAIN_HOME", str(Path.home()))
+    else:
+        identity = "isolated"
+    fingerprint = hashlib.sha256(f"{profile}:{identity}:default".encode()).hexdigest()
+    db.execute("INSERT OR IGNORE INTO checkpoint VALUES('source',?)", (fingerprint,))
+    if db.execute("SELECT value FROM checkpoint WHERE name='source'").fetchone()[0] != fingerprint:
+        raise RuntimeError("Journal belongs to a different mailbox. Use a separate BRAIN_STATE_DIR.")
     if not baseline:
         db.commit()
     if args[:1] == ["--project-route"]:

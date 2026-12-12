@@ -1,5 +1,4 @@
 from harness import Case, app
-from test_operator import OperatorTest as _OperatorTest
 import json
 import os
 from pathlib import Path
@@ -9,7 +8,6 @@ import settings
 
 
 class SetupTest(Case):
-    command = _OperatorTest.command
 
     def test_setup_preview_and_agent_discovery_do_not_change_anything(self):
         with tempfile.TemporaryDirectory() as home:
@@ -59,7 +57,6 @@ class SetupTest(Case):
         self.assertIn("--only", self.command("configure", "--help"))
 
 
-del _OperatorTest
 
 class BootstrapTest(Case):
     def test_existing_journal_requires_previous_keys(self):
@@ -81,3 +78,35 @@ class BootstrapTest(Case):
         with patch("local_brain.initialize") as init:
             service.bootstrap(self.root)
         init.assert_not_called()
+
+    def test_keys_do_not_reassign_an_existing_mailbox(self):
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / "gateway.sqlite").touch()
+            output = self.command("keys", env={"BRAIN_STATE_DIR": home}, ok=False)
+            self.assertIn("Restore", output)
+            self.assertFalse((Path(home) / "credentials.json").exists())
+
+    def test_missing_gateway_cannot_initialize_history(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"BRAIN_STATE_DIR": home}
+            self.command("keys", env=env)
+            output = self.command("init", env=env, ok=False)
+            self.assertIn("setup --gateway", output)
+            self.assertFalse((Path(home) / "mail.sqlite").exists())
+
+    def test_journal_rejects_different_source_but_keys_can_rotate(self):
+        self.config = {"reader": "mcp", "mcp_url": "https://first.example.org/mcp", "read_token": "fixture"}
+        self.save()
+        self.initialize()
+        self.config["read_token"] = "rotated"
+        self.save()
+        self.tick()
+        self.config["mcp_url"] = "https://second.example.org/mcp"
+        self.save()
+        with self.assertRaisesRegex(RuntimeError, "different mailbox"):
+            self.tick()
+        self.config = {"reader": "cli"}
+        self.save()
+        with self.assertRaisesRegex(RuntimeError, "different mailbox"):
+            self.tick()
+        self.assertNotIn("fixture", repr(self.sql("SELECT * FROM checkpoint")))

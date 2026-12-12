@@ -21,18 +21,20 @@ def discover():
     print("Presence on PATH does not grant access or verify authentication.")
 
 
+def mailbox_reader(config):
+    if config is not None and config.get("reader") == "gateway":
+        import gateway
+        local.require_store(app.ROOT)
+        if not (app.ROOT / "gateway.sqlite").is_file():
+            raise RuntimeError("Run setup --gateway first.")
+        return gateway.Mailbox(app.ROOT, config).reader
+    return app.reader(config) if config is not None else local.call
+
+
 def doctor():
     root = app.ROOT
     config = settings.load(root) if settings.configured(root) else None
-    if config and config.get("reader") == "gateway":
-        import gateway
-        if not (root / "gateway.sqlite").is_file():
-            raise RuntimeError("Run setup --gateway first.")
-        call = gateway.Mailbox(root, config).reader
-    elif config:
-        call = app.reader(config)
-    else:
-        call = local.call
+    call = mailbox_reader(config)
     if call is local.call:
         guide = local.read_guide()
     else:
@@ -150,6 +152,7 @@ def main():
                                help="I checked delivery at the provider and in the recipient chat")
         if name == "inbox":
             child.add_argument("--for", dest="address", default="codex")
+            child.add_argument("--live", action="store_true", help="Read current headers directly from the mailbox")
             child.add_argument("--limit", type=int, default=25)
         if name == "tick":
             child.add_argument("--reconcile", action="store_true", help="Scan all pages for missed IDs")
@@ -177,6 +180,9 @@ def main():
         operations.display(operations.agents(app.ROOT), args.json)
     elif cmd == "retry":
         operations.display(operations.retry(app.ROOT, args.id, args.confirm_not_delivered), args.json)
+    elif cmd == "inbox" and args.live:
+        config = settings.load(app.ROOT) if settings.configured(app.ROOT) else None
+        operations.display(operations.live_inbox(mailbox_reader(config), args.address, args.limit), args.json)
     elif cmd in ("status", "trace", "inbox"):
         with operations.database(app.ROOT) as db:
             if cmd == "status":

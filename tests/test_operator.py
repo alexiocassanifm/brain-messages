@@ -1,25 +1,9 @@
-from harness import BASE, Case, app
+from harness import Case, app
 import json
-import os
-import subprocess
 from urllib.error import HTTPError
 
 
 class OperatorTest(Case):
-    def command(self, *args, ok=True, env=None):
-        opts = dict(HOME=str(self.root), BRAIN_STATE_DIR=str(self.root), PATH=os.environ["PATH"],
-                    PYTHONDONTWRITEBYTECODE="1")
-        opts.update(env or {})
-        res = subprocess.run([BASE / "brain-messages", *args], env=opts, cwd=self.root, text=True,
-                             capture_output=True, timeout=15)
-        self.assertNotIn("fixture", res.stdout + res.stderr)
-        self.assertNotIn("session_", res.stdout + res.stderr)
-        if ok:
-            self.assertEqual(res.returncode, 0, res.stderr)
-        else:
-            self.assertNotEqual(res.returncode, 0)
-        return res.stdout if ok else res.stderr
-
     def test_operator_reads_without_waking_or_contacting_providers(self):
         self.initialize()
         self.ask()
@@ -94,3 +78,46 @@ class OperatorTest(Case):
     def test_readonly_status_never_initializes(self):
         self.assertIn("init", self.command("status", ok=False))
         self.assertFalse((self.root / "mail.sqlite").exists())
+
+    def test_live_inbox_requires_no_journal_and_never_renders_content(self):
+        import operations
+        self.ask("req", app.GROK, app.CLAUDE)
+        self.reply("answer", "req", app.CLAUDE, app.GROK)
+        self.mail.add("notice", "chatgpt", "all", "info")
+        self.mail.pages["agent-messages/req"].update(title="private", compiled_truth="secret")
+        data = operations.live_inbox(self.mail, app.CLAUDE, 2)
+        self.assertEqual([x["id"] for x in data], ["notice", "req"])
+        self.assertNotIn("secret", json.dumps(data))
+        self.assertNotIn("private", json.dumps(data))
+        self.assertFalse((self.root / "mail.sqlite").exists())
+        self.assertIn("--live", self.command("inbox", "--help"))
+
+    def test_matching_receipt_resolves_uncertain_returns(self):
+        self.initialize()
+        self.ask(sender=app.GROK, target=app.CLAUDE)
+        self.tick()
+        self.reply(sender=app.CLAUDE, target=app.GROK)
+        def lost(*args):
+            raise TimeoutError
+        with self.assertRaises(RuntimeError):
+            self.tick(webhook=lost)
+        self.mail.add("received", app.GROK, app.CLAUDE, "receipt",
+                      thread_id="req", in_reply_to="reply")
+        self.tick()
+        self.assertEqual(json.loads(self.command("status", "--json"))["attention"], [])
+        self.assertEqual(json.loads(self.command("trace", "req", "--json"))["return_state"], "received")
+        self.command("retry", "reply", "--confirm-not-delivered", ok=False)
+        self.assertEqual(self.hooks, [(app.CLAUDE,"req")])
+
+    def test_ack_received_before_requeued_send_prevents_a_duplicate(self):
+        self.initialize()
+        self.ask()
+        def lost(*args):
+            raise TimeoutError
+        with self.assertRaises(RuntimeError):
+            self.tick(webhook=lost)
+        self.command("retry", "req", "--confirm-not-delivered")
+        self.mail.add("acked", app.GROK, "codex", "ack", thread_id="req", in_reply_to="req")
+        self.tick()
+        self.assertFalse(self.hooks)
+        self.assertEqual(self.sql("SELECT state,ack FROM mail WHERE id='req'"), [("accepted","acked")])

@@ -140,3 +140,25 @@ Safe body
                 self.box.call("claude", "put_page", slug=slug, content=invalid)
         self.box.call("claude", "put_page", slug=slug, content=md)
         self.assertEqual(self.box.call(app.GROK, "get_page", slug=slug)["compiled_truth"], "Safe body")
+
+    def test_bad_project_proof_does_not_consume_the_terminal_slot(self):
+        import hashlib
+        self.initialize()
+        self.sql("INSERT INTO project_routes VALUES (?,?)", "demo", "session_" + "p"*24)
+        self.send(app.GROK, self.req | {"to": [app.CLAUDE], "mode": "new", "project": "demo"})
+        invalid = self.answer | {"to": [app.GROK]}
+        with self.assertRaises(ValueError):
+            self.send(app.CLAUDE, invalid)
+        self.tick(mailbox=self.box.reader)
+        challenge = self.sql("SELECT challenge FROM enrollments")[0][0]
+        child = "session_" + "r"*24
+        signed = invalid | {"origin_session": child, "registration_for": "ask-a",
+                            "registration_proof": hashlib.sha256(f"{challenge}:{child}".encode()).hexdigest()}
+        with self.assertRaises(ValueError):
+            self.send(app.CLAUDE, signed | {"project": "wrong"})
+        self.send(app.CLAUDE, signed)
+        self.tick(mailbox=self.box.reader)
+        self.send(app.CLAUDE, signed)
+        self.tick(mailbox=self.box.reader)
+        self.assertEqual(self.hooks, [(app.GROK, "result-a")])
+        self.assertEqual(self.store.puts, 2)

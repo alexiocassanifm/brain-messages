@@ -74,9 +74,35 @@ def trace(db, mid):
     return {**dict(row), "events": events}
 
 
-def inbox(db, address, limit):
+def inbox_query(address, limit):
     if not adapters.ADDRESS.fullmatch(address) or not 1 <= limit <= 500:
         raise ValueError("Supply an agent address and a limit between 1 and 500")
+
+
+def live_inbox(call, address, limit):
+    """Report headers from the selected reader without creating a delivery journal."""
+    import agent_dispatch as app
+    inbox_query(address, limit)
+    result = []
+    for slug in app.brain["message_slugs"](call):
+        meta = app.brain["message_page"](call, slug)["frontmatter"]
+        targets = meta["to"]
+        if (not adapters.ID.fullmatch(meta["id"]) or not adapters.ID.fullmatch(meta["thread_id"])
+                or not adapters.ADDRESS.fullmatch(meta["from"]) or not targets
+                or not all(isinstance(t, str) and adapters.ADDRESS.fullmatch(t) for t in targets)
+                or meta["kind"] not in ("info", "request", "ack", "result", "blocked", "receipt")):
+            raise ValueError("Invalid message envelope")
+        if meta["from"] == address or address not in targets and "all" not in targets:
+            continue
+        result.append(dict(id=meta["id"], thread=meta["thread_id"], sender=meta["from"],
+                           recipient=",".join(targets), kind=meta["kind"], state="stored"))
+        if len(result) == limit:
+            break
+    return result
+
+
+def inbox(db, address, limit):
+    inbox_query(address, limit)
     return [dict(row) for row in db.execute("""SELECT id,thread,sender,recipient,kind,state
         FROM mail WHERE sender!=? AND (instr(','||recipient||',', ','||?||',')>0 OR recipient='all')
         ORDER BY rowid DESC LIMIT ?""", (address, address, limit))]
@@ -118,7 +144,7 @@ def display(value, as_json):
         for r in value:
             print("  ".join(str(r[k]) for k in ("id", "sender", "recipient", "kind", "state")))
         if not value:
-            print("No matching indexed mail.")
+            print("No matching mail.")
     else:
         for name, item in value.items():
             label = name.replace("_", " ")

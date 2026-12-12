@@ -119,6 +119,11 @@ def observe(db, meta):
               AND sender=? AND recipient=? AND receipt IS NULL""",
                          (mid, parent, meta["thread_id"], to[0], sender))
         if row.rowcount:
+            db.execute("""UPDATE hook_returns SET state='received', problem=NULL
+                          WHERE request=? AND reply=?""", (meta["thread_id"], parent))
+            db.execute("""UPDATE cloud_returns SET state='received', reply=?
+                          WHERE request=? AND (reply=? OR reply IS NULL)""",
+                       (parent, meta["thread_id"], parent))
             record(db, meta["thread_id"], "receipt")
         return
     if meta.get("thread_id") != parent or kind not in ("ack", "result", "blocked"):
@@ -129,7 +134,9 @@ def observe(db, meta):
     if not row:
         return
     if kind == "ack":
-        if db.execute("UPDATE mail SET ack=? WHERE id=? AND ack IS NULL", (mid, parent)).rowcount:
+        if db.execute("""UPDATE mail SET ack=?, problem=NULL,
+                    state=CASE WHEN state='answered' THEN state ELSE 'accepted' END
+                    WHERE id=? AND ack IS NULL""", (mid, parent)).rowcount:
             record(db, parent, "ack")
         return
     inserted = db.execute("""INSERT OR IGNORE INTO replies(parent,sender,recipient,message_id,kind)

@@ -30,6 +30,9 @@ def test(home):
     assert "Mailbox only" in command(cli_path, "doctor")
     request = (BASE / "examples/request.md").read_text()
     local.run("put", "agent-messages/history", content=request.replace("demo-request-001", "history"))
+    live = command(cli_path, "inbox", "--for", "claude", "--live", "--json")
+    assert "history" in live and "headlines" not in live
+    assert not (app.ROOT / "mail.sqlite").exists()
     with patch.object(sys.stdin, "isatty", return_value=True), patch.object(
         cli.getpass, "getpass", side_effect=[
             "https://api.anthropic.com/example", "fixture", "https://api2.cursor.sh/example", "fixture"

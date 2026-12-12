@@ -120,3 +120,13 @@ class JournalTest(Case):
         self.assertEqual(self.sql("SELECT state FROM mail WHERE id='old'"), [("history",)])
         self.assertEqual(self.sql("PRAGMA user_version"), [(2,)])
         self.assertFalse(self.hooks)
+
+    def test_unproven_project_answer_indexed_before_request_does_not_consume_it(self):
+        self.initialize()
+        self.sql("INSERT INTO project_routes VALUES (?,?)", "demo", "session_" + "p"*24)
+        self.reply("early", "req", app.CLAUDE, app.GROK)
+        self.ask("req", app.GROK, app.CLAUDE, mode="new", project="demo")
+        self.tick()
+        self.assertEqual(len(self.chats), 1)
+        self.assertEqual(self.sql("SELECT state FROM mail WHERE id='req'"), [("accepted",)])
+        self.assertEqual(self.sql("SELECT * FROM replies"), [])

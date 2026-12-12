@@ -1,5 +1,4 @@
 from pathlib import Path
-import json
 import subprocess
 import unittest
 
@@ -21,10 +20,13 @@ class DeployTest(unittest.TestCase):
         compose = (BASE / "compose.yaml").read_text()
         self.assertIn("127.0.0.1:", compose)
         self.assertIn(":/data", compose)
-        config = json.loads((BASE / "railway.json").read_text())
-        self.assertEqual(config["deploy"]["healthcheckPath"], "/health")
-        self.assertEqual(config["deploy"]["restartPolicyType"], "ALWAYS")
-        self.assertFalse(config["deploy"]["sleepApplication"])
-        self.assertEqual(config["deploy"]["numReplicas"], 1)
+        self.assertFalse((BASE / "railway.json").exists())
+        spec = (BASE / ".railway/railway.ts").read_text()
+        for value in ('export const partial = "brain-messages"', '"/data": data',
+                      'healthcheck: "/health"', 'restartPolicyType: "ALWAYS"',
+                      'sleepApplication: false', 'replicas: 1', 'builder: "DOCKERFILE"'):
+            self.assertIn(value, spec)
+        for forbidden in ("BRAIN_CONFIG_JSON", "secret", "publicDomain", "https://"):
+            self.assertNotIn(forbidden, spec)
         for script in ("entrypoint.sh","smoke.sh"):
             subprocess.run(["sh", "-n", str(BASE / "deploy" / script)], check=True)

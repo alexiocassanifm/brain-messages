@@ -19,6 +19,12 @@ def isolated(root):
     return partial(run, environment=isolated_environment(root))
 
 
+def require_store(root):
+    home = root / "gbrain"
+    if home.is_symlink() or not (home / ".gbrain/config.json").is_file():
+        raise RuntimeError("Missing GBrain store. Run setup --gateway or restore the complete volume.")
+
+
 def initialize(root):
     """The hosted service owns its PGLite store and never inherits an external database."""
     env = isolated_environment(root)

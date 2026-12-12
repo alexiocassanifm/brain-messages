@@ -1,5 +1,5 @@
 """Agent-scoped MCP operations over an exclusively owned GBrain mailbox."""
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import fcntl
 import hmac
@@ -68,6 +68,25 @@ class Mailbox:
                 or (kind != "receipt" and row["kind"] != "request")):
             raise ValueError("Invalid reply route")
 
+    def check_project_proof(self, db, message):
+        if (message["from"] != adapters.CLAUDE or message["to"] != [adapters.GROK]
+                or message["kind"] not in ("result", "blocked")):
+            return
+        parent = message["in_reply_to"]
+        slug = envelopes.PREFIX + parent
+        fingerprint = db.execute("SELECT digest FROM posts WHERE mid=?", (parent,)).fetchone()[0]
+        request = envelopes.verified_page(self.run("get", slug), slug, fingerprint)["frontmatter"]
+        if request.get("mode") != "new" and "project" not in request:
+            return
+        # A rejected proof must leave the single terminal slot available for correction.
+        from agent_dispatch import verified_enrollment
+        path = self.root / "mail.sqlite"
+        if not path.is_file() or message.get("registration_for") != parent:
+            raise ValueError("Missing registration proof")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as journal:
+            if not verified_enrollment(journal, message):
+                raise ValueError("Invalid registration proof")
+
     def send(self, actor, params):
         message = envelopes.prepare(actor, params, self.keys)
         mid, fingerprint = message["id"], envelopes.digest(message)
@@ -80,6 +99,7 @@ class Mailbox:
                 self.check_parent(db, message)
                 page = self.run("get", slug, "--include-deleted", missing_ok=True)
                 if not row:
+                    self.check_project_proof(db, message)
                     if page is not None:
                         raise ValueError("Message ID unavailable")
                     try:

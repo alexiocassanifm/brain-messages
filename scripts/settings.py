@@ -91,6 +91,8 @@ def write(root, config):
         json.dump(config, out)
 
 def provision(root, names):
+    if any((root / name).exists() for name in ("mail.sqlite", "gateway.sqlite", "gbrain")):
+        raise RuntimeError("Restore the private credentials for this existing volume")
     names = [name.strip() for name in names.split(",")]
     if len(set(names)) != len(names):
         raise ValueError("Give each agent its own unique address")

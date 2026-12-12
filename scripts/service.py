@@ -237,8 +237,6 @@ def server(host, port, worker):
 def bootstrap(root):
     settings.private(root, create=True)
     if not settings.configured(root):
-        if any((root / name).exists() for name in ("mail.sqlite", "gateway.sqlite", "gbrain")):
-            raise RuntimeError("Restore the private credentials for this existing volume")
         settings.provision(root, os.environ.get("BRAIN_GATEWAY_AGENTS", "claude,grok.chief-of-staff"))
     config = settings.load(root)
     if config.get("reader") == "gateway":
@@ -249,7 +247,10 @@ def bootstrap(root):
 
 def serve(root, host, port):
     settings.private(root, create=True)
-    worker = Worker(root, settings.load(root))
+    config = settings.load(root)
+    if config.get("reader") == "gateway":
+        local_brain.require_store(root)
+    worker = Worker(root, config)
     with server(host, port, worker) as http:
         worker.initialize()
         thread = threading.Thread(target=worker.loop, name="dispatcher")

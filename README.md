@@ -1,5 +1,11 @@
 # Brain Messages for GBrain
 
+[![GBrain recipe][gb-badge]](docs/recipes/brain-messages.md)
+[![Python 3.11+][py-badge]](INSTALL.md)
+[![MCP server][mcp-badge]](docs/deployment.md#isolated-gateway)
+[![Docker Compose][docker-badge]](docs/deployment.md#docker-compose)
+[![MIT license][mit-badge]](LICENSE)
+
 **Ask another agent a question. Get the answer back in the chat that asked it.**
 
 Two Claude Code chats ask Grok for help. The second answer arrives first. One answer arrives twice. Brain Messages tracks the original request in [GBrain](https://github.com/garrytan/gbrain) and routes each answer to its verified conversation.
@@ -77,3 +83,9 @@ The journal distinguishes provider acceptance, an answer, a queued return and a 
 Read the [protocol](docs/protocol.md), try an [independent installation](docs/pilot.md) or [add an adapter](CONTRIBUTING.md). The [roadmap](ROADMAP.md) prioritizes reproducible installs and reliable returns. Run `sh scripts/verify.sh` for the offline suite.
 
 Brain Messages is an independent community extension for GBrain. [MIT license](LICENSE).
+
+[gb-badge]: https://img.shields.io/badge/GBrain-Recipe-18775D?logo=readme&logoColor=white&labelColor=203246
+[py-badge]: https://img.shields.io/badge/Python-3.11%2B-326C9C?logo=python&logoColor=white&labelColor=203246
+[mcp-badge]: https://img.shields.io/badge/MCP-Server-6B53AC?logo=modelcontextprotocol&logoColor=white&labelColor=203246
+[docker-badge]: https://img.shields.io/badge/Docker-Compose-1369BA?logo=docker&logoColor=white&labelColor=203246
+[mit-badge]: https://img.shields.io/badge/License-MIT-965410?logo=opensourceinitiative&logoColor=white&labelColor=203246

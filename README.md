@@ -36,6 +36,12 @@ Give each agent its own address and access to the same mailbox. In Claude Code, 
 
 > Your mailbox address is claude. Read default:guides/agent-messages. Check your inbox and tell me what needs a reply. Do not send anything.
 
+To inspect the [GBrain integration recipe](recipes/brain-messages.md) from this checkout, use the following command. This shows the instructions without installing anything.
+
+```sh
+GBRAIN_RECIPES_DIR="$PWD/recipes" gbrain integrations show brain-messages
+```
+
 ## Choose a setup
 
 | You want | Start here | What runs |

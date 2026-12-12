@@ -25,6 +25,7 @@ class RepositoryTest(unittest.TestCase):
         pages = [
             *BASE.glob("*.md"),
             *(BASE / "docs").rglob("*.md"),
+            *(BASE / "recipes").rglob("*.md"),
             *(BASE / "skills").rglob("*.md"),
             *(BASE / "examples").rglob("*.md"),
             *(BASE / ".github").rglob("*.md"),
@@ -38,6 +39,19 @@ class RepositoryTest(unittest.TestCase):
                 self.assertTrue(
                     target.is_relative_to(BASE) and target.exists(), f"{doc.name}: {path}"
                 )
+
+    def test_discoverable_recipe_needs_no_privileges(self):
+        recipe = (BASE / "recipes/brain-messages.md").read_text()
+        start, metadata, guide = recipe.split("---", 2)
+        self.assertFalse(start.strip())
+        for field in ("id: brain-messages", "secrets: []", "health_checks: []"):
+            self.assertIn(field, metadata.splitlines())
+        self.assertIn("recipes/brain-messages.md", (BASE / "README.md").read_text())
+        self.assertLess(
+            guide.index("./brain-messages demo"), guide.index("./brain-messages setup --dry-run")
+        )
+        self.assertIn("./brain-messages doctor", guide)
+        self.assertNotIn("gbrain integrations install", guide)
 
     def test_operator_routes_have_executable_examples(self):
         from harness import app

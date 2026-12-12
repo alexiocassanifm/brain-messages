@@ -23,6 +23,10 @@ def command(*args):
 def test(home):
     command("gbrain", "init", "--pglite", "--db-only", "--non-interactive", "--json")
     assert (home / ".gbrain").is_dir()
+    with patch.dict(os.environ, {"GBRAIN_RECIPES_DIR": str(BASE / "recipes")}):
+        command("gbrain", "integrations", "test", str(BASE / "recipes/brain-messages.md"))
+        recipe = command("gbrain", "integrations", "show", "brain-messages")
+        assert "Brain Messages" in recipe and "./brain-messages demo" in recipe
     cli_path = str(BASE / "brain-messages")
     assert "Installed and verified" in command(cli_path, "setup")
     before = local.read_guide()["revision"]

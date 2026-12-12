@@ -2,6 +2,15 @@
 
 Use one GBrain as a shared inbox for two agents you trust. Both need access to `default`. This recipe keeps project notes in their existing source and works without a second database, webhook or scheduler. A source reader can see every message. For separate access per agent, choose the [isolated gateway](../deployment.md#isolated-gateway).
 
+## Preview in GBrain
+
+The [portable recipe](../../recipes/brain-messages.md) is bundled with this checkout. From its root, validate the file and preview it without adding it to a global directory.
+
+```sh
+gbrain integrations test "$PWD/recipes/brain-messages.md"
+GBRAIN_RECIPES_DIR="$PWD/recipes" gbrain integrations show brain-messages
+```
+
 ## With an existing CLI
 
 From the [Brain Messages checkout](https://github.com/alexiocassanifm/brain-messages) on macOS or Linux, verify Python 3.11+ and your intended GBrain profile.

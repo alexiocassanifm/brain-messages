@@ -20,6 +20,36 @@ class JournalTest(Case):
         self.assertEqual(self.hooks, [(app.GROK, "req"), (app.GROK, "tied")])
         self.assertEqual(self.mail.get_calls, 2)
 
+    def test_tied_timestamp_across_pages_and_later_arrivals(self):
+        self.config.update(batch_size=60, hourly_limit=100)
+        self.save()
+        self.initialize()
+        stamp = "2026-01-02T12:00:00+00:00"
+        expected = []
+
+        def add_batch(size):
+            for _ in range(size):
+                mid = f"same-time-{len(expected)}"
+                self.ask(mid)
+                self.mail.pages[f"agent-messages/{mid}"]["updated_at"] = stamp
+                expected.append(mid)
+
+        def check_index_and_deliveries():
+            rows = self.sql("SELECT id FROM mail")
+            self.assertCountEqual([mid for (mid,) in rows], expected)
+            self.assertCountEqual(self.hooks, [(app.GROK, mid) for mid in expected])
+
+        add_batch(51)  # The first page holds 50 messages.
+        self.tick()
+        check_index_and_deliveries()
+        add_batch(3)  # Same server timestamp as the previous cursor.
+        self.tick()
+        check_index_and_deliveries()
+        self.tick()
+        check_index_and_deliveries()
+        self.tick("--reconcile")
+        check_index_and_deliveries()
+
     def test_backdated_page_reconciled_without_replaying_history(self):
         self.ask("old")
         self.initialize()
